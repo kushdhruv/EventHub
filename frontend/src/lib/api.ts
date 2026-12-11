@@ -2,8 +2,12 @@ import type {
   BookingDto,
   CreateEventPayload,
   EventDto,
+  NotificationDto,
   PaginatedEventsDto,
+  PaymentDto,
+  RefundDto,
   SearchEventsParams,
+  TicketDto,
   UpdateEventPayload,
   UserDto,
 } from './types';
@@ -147,6 +151,21 @@ export const apiClient = {
     return res.booking;
   },
 
+  async reserveBooking(
+    token: string,
+    eventId: string,
+    tickets: number,
+    idempotencyKey: string,
+  ) {
+    const res = await requestJson<{ booking: BookingDto }>('/bookings/reserve', {
+      method: 'POST',
+      token,
+      body: { eventId, tickets },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+    return res.booking;
+  },
+
   async listBookings(token: string) {
     const res = await requestJson<{ items: BookingDto[] }>('/bookings', {
       token,
@@ -163,5 +182,103 @@ export const apiClient = {
       },
     );
     return res.booking;
+  },
+
+  async initiatePayment(
+    token: string,
+    bookingId: string,
+    idempotencyKey: string,
+  ) {
+    return requestJson<{ payment: PaymentDto; checkoutUrl?: string }>(
+      `/bookings/${bookingId}/payments`,
+      {
+        method: 'POST',
+        token,
+        headers: { 'Idempotency-Key': idempotencyKey },
+      },
+    );
+  },
+
+  async listPayments(token: string, bookingId: string) {
+    const res = await requestJson<{ items: PaymentDto[] }>(
+      `/bookings/${bookingId}/payments`,
+      { token },
+    );
+    return res.items;
+  },
+
+  async requestRefund(
+    token: string,
+    bookingId: string,
+    payload: { amountMinor?: number; reason: string },
+    idempotencyKey: string,
+  ) {
+    const res = await requestJson<{ refund: RefundDto }>(
+      `/bookings/${bookingId}/refunds`,
+      {
+        method: 'POST',
+        token,
+        body: payload,
+        headers: { 'Idempotency-Key': idempotencyKey },
+      },
+    );
+    return res.refund;
+  },
+
+  async listTickets(token: string, bookingId: string) {
+    const res = await requestJson<{ items: TicketDto[] }>(
+      `/bookings/${bookingId}/tickets`,
+      { token },
+    );
+    return res.items;
+  },
+
+  async verifyTicket(token: string, qrPayloadToken: string) {
+    return requestJson<{ verified: boolean; ticket: TicketDto }>(
+      '/tickets/verify',
+      {
+        method: 'POST',
+        token,
+        body: { qrPayloadToken },
+      },
+    );
+  },
+
+  async listNotifications(token: string) {
+    const res = await requestJson<{ items: NotificationDto[] }>(
+      '/notifications',
+      { token },
+    );
+    return res.items;
+  },
+
+  async reconcilePayments(token: string) {
+    return requestJson<{
+      payments: {
+        checkedCount: number;
+        confirmedCount: number;
+        failedCount: number;
+        latePaymentCount: number;
+      };
+      refunds: {
+        checkedCount: number;
+        succeededCount: number;
+        failedCount: number;
+      };
+    }>('/admin/payments/reconcile', {
+      method: 'POST',
+      token,
+    });
+  },
+
+  async runBackgroundJobs(token: string) {
+    return requestJson<{
+      skipped: boolean;
+      expiredCount?: number;
+      publishedOutboxCount?: number;
+    }>('/admin/jobs/run', {
+      method: 'POST',
+      token,
+    });
   },
 };

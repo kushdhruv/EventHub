@@ -35,6 +35,9 @@ export function Navbar({ user, onLogout }: NavbarProps) {
           <Link to="/bookings" className={linkClass('/bookings')}>
             My Bookings
           </Link>
+          <Link to="/notifications" className={linkClass('/notifications')}>
+            Notifications
+          </Link>
           {user.role === 'ADMIN' && (
             <Link to="/admin" className={linkClass('/admin')}>
               Admin

@@ -14,9 +14,14 @@ interface EventsPageProps {
     tickets: number,
     idempotencyKey: string,
   ) => Promise<Pick<BookingDto, 'id' | 'status'>>;
+  onReserve?: (
+    eventId: string,
+    tickets: number,
+    idempotencyKey: string,
+  ) => Promise<Pick<BookingDto, 'id' | 'status'>>;
 }
 
-export function EventsPage({ onSearch, onBook }: EventsPageProps) {
+export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
   const [events, setEvents] = useState<EventDto[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
@@ -79,8 +84,7 @@ export function EventsPage({ onSearch, onBook }: EventsPageProps) {
     setBookingError(null);
   }
 
-  async function handleConfirmBooking(e: FormEvent) {
-    e.preventDefault();
+  async function submitBooking(mode: 'INSTANT' | 'RESERVE') {
     if (!selectedEvent) return;
     const requestedTickets = Number.parseInt(ticketInput, 10);
     if (!Number.isInteger(requestedTickets) || requestedTickets < 1) {
@@ -90,8 +94,15 @@ export function EventsPage({ onSearch, onBook }: EventsPageProps) {
     setBookingSubmitting(true);
     setBookingError(null);
     try {
-      await onBook(selectedEvent.id, requestedTickets, idempotencyKey);
-      setNotice(`Booked ${requestedTickets} ticket(s) for ${selectedEvent.name}.`);
+      if (mode === 'RESERVE' && onReserve) {
+        await onReserve(selectedEvent.id, requestedTickets, idempotencyKey);
+        setNotice(
+          `Held reservation for ${requestedTickets} ticket(s) for ${selectedEvent.name}. Complete payment in My Bookings.`,
+        );
+      } else {
+        await onBook(selectedEvent.id, requestedTickets, idempotencyKey);
+        setNotice(`Booked ${requestedTickets} ticket(s) for ${selectedEvent.name}.`);
+      }
       setSelectedEvent(null);
       await loadEvents(page);
     } catch (err) {
@@ -99,6 +110,11 @@ export function EventsPage({ onSearch, onBook }: EventsPageProps) {
     } finally {
       setBookingSubmitting(false);
     }
+  }
+
+  async function handleConfirmBooking(e: FormEvent) {
+    e.preventDefault();
+    await submitBooking('INSTANT');
   }
 
   return (
@@ -353,7 +369,7 @@ export function EventsPage({ onSearch, onBook }: EventsPageProps) {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3">
+              <div className="flex flex-wrap justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setSelectedEvent(null)}
@@ -361,6 +377,16 @@ export function EventsPage({ onSearch, onBook }: EventsPageProps) {
                 >
                   Close
                 </button>
+                {onReserve && (
+                  <button
+                    type="button"
+                    disabled={bookingSubmitting}
+                    onClick={() => void submitBooking('RESERVE')}
+                    className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    Hold reservation
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={bookingSubmitting}

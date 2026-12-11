@@ -3,6 +3,7 @@ import { formatMinorMoney, majorToMinor } from '../lib/money';
 import type {
   CreateEventPayload,
   EventDto,
+  TicketDto,
   UpdateEventPayload,
 } from '../lib/types';
 
@@ -12,6 +13,27 @@ interface AdminPageProps {
   onUpdateEvent: (id: string, payload: UpdateEventPayload) => Promise<EventDto>;
   onAddInventory: (id: string, additionalSeats: number) => Promise<EventDto>;
   onDeleteEvent: (id: string) => Promise<void>;
+  onVerifyTicket?: (
+    qrPayloadToken: string,
+  ) => Promise<{ verified: boolean; ticket: TicketDto }>;
+  onReconcilePayments?: () => Promise<{
+    payments: {
+      checkedCount: number;
+      confirmedCount: number;
+      failedCount: number;
+      latePaymentCount: number;
+    };
+    refunds: {
+      checkedCount: number;
+      succeededCount: number;
+      failedCount: number;
+    };
+  }>;
+  onRunBackgroundJobs?: () => Promise<{
+    skipped: boolean;
+    expiredCount?: number;
+    publishedOutboxCount?: number;
+  }>;
 }
 
 export function AdminPage({
@@ -20,6 +42,9 @@ export function AdminPage({
   onUpdateEvent,
   onAddInventory,
   onDeleteEvent,
+  onVerifyTicket,
+  onReconcilePayments,
+  onRunBackgroundJobs,
 }: AdminPageProps) {
   const [events, setEvents] = useState<EventDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +64,9 @@ export function AdminPage({
   const [editName, setEditName] = useState('');
   const [editVenue, setEditVenue] = useState('');
   const [editPriceMajor, setEditPriceMajor] = useState('');
+
+  const [qrInput, setQrInput] = useState('');
+  const [verifiedTicket, setVerifiedTicket] = useState<TicketDto | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -123,6 +151,48 @@ export function AdminPage({
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update event');
+    }
+  }
+
+  async function handleVerifyQr(e: FormEvent) {
+    e.preventDefault();
+    if (!onVerifyTicket) return;
+    setError(null);
+    setVerifiedTicket(null);
+    try {
+      const res = await onVerifyTicket(qrInput.trim());
+      setVerifiedTicket(res.ticket);
+      setQrInput('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ticket verification failed');
+    }
+  }
+
+  async function handleReconcile() {
+    if (!onReconcilePayments) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await onReconcilePayments();
+      setNotice(
+        `Reconciled ${res.payments.checkedCount} payment(s) (${res.payments.confirmedCount} confirmed) and ${res.refunds.checkedCount} refund(s) (${res.refunds.succeededCount} succeeded).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reconciliation failed');
+    }
+  }
+
+  async function handleRunJobs() {
+    if (!onRunBackgroundJobs) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await onRunBackgroundJobs();
+      setNotice(
+        `Sweep completed: ${res.expiredCount ?? 0} reservation(s) expired, ${res.publishedOutboxCount ?? 0} outbox event(s) published.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Background sweep failed');
     }
   }
 
@@ -341,6 +411,82 @@ export function AdminPage({
           ))
         )}
       </section>
+
+      {(onVerifyTicket || onReconcilePayments || onRunBackgroundJobs) && (
+        <section
+          aria-labelledby="ops-heading"
+          className="mt-8 grid gap-6 lg:grid-cols-2"
+        >
+          {onVerifyTicket && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 id="ops-heading" className="text-lg font-semibold text-slate-900">
+                QR Ticket Gate Scanner
+              </h2>
+              <form onSubmit={handleVerifyQr} className="mt-3 space-y-3">
+                <div>
+                  <label
+                    htmlFor="qr-token-input"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    QR ticket token
+                  </label>
+                  <input
+                    id="qr-token-input"
+                    type="text"
+                    required
+                    value={qrInput}
+                    onChange={(e) => setQrInput(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                >
+                  Verify &amp; redeem
+                </button>
+              </form>
+              {verifiedTicket && (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                  Ticket <span className="font-mono font-bold">{verifiedTicket.uniqueTicketCode}</span>{' '}
+                  redeemed ({verifiedTicket.ticketStatus}).
+                </div>
+              )}
+            </div>
+          )}
+
+          {(onReconcilePayments || onRunBackgroundJobs) && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Platform Operations
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Manually trigger provider reconciliation or reservation/outbox sweeps.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                {onReconcilePayments && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReconcile()}
+                    className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+                  >
+                    Reconcile payments
+                  </button>
+                )}
+                {onRunBackgroundJobs && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRunJobs()}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Run expiry &amp; outbox sweep
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {editing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

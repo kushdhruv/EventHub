@@ -7,6 +7,7 @@ import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { BookingsPage } from './pages/BookingsPage';
 import { EventsPage } from './pages/EventsPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 
 const TOKEN_STORAGE_KEY = 'eventhub_token';
 
@@ -98,6 +99,9 @@ export function App() {
                 onBook={(eventId, tickets, idempotencyKey) =>
                   apiClient.createBooking(token, eventId, tickets, idempotencyKey)
                 }
+                onReserve={(eventId, tickets, idempotencyKey) =>
+                  apiClient.reserveBooking(token, eventId, tickets, idempotencyKey)
+                }
               />
             }
           />
@@ -109,6 +113,23 @@ export function App() {
                 onCancelBooking={(bookingId) =>
                   apiClient.cancelBooking(token, bookingId)
                 }
+                onLoadTickets={(bookingId) =>
+                  apiClient.listTickets(token, bookingId)
+                }
+                onInitiatePayment={(bookingId, idempotencyKey) =>
+                  apiClient.initiatePayment(token, bookingId, idempotencyKey)
+                }
+                onRequestRefund={(bookingId, payload, idempotencyKey) =>
+                  apiClient.requestRefund(token, bookingId, payload, idempotencyKey)
+                }
+              />
+            }
+          />
+          <Route
+            path="/notifications"
+            element={
+              <NotificationsPage
+                onLoadNotifications={() => apiClient.listNotifications(token)}
               />
             }
           />
@@ -135,6 +156,11 @@ export function App() {
                     apiClient.addInventory(token, id, seats)
                   }
                   onDeleteEvent={(id) => apiClient.deleteEvent(token, id)}
+                  onVerifyTicket={(qrPayloadToken) =>
+                    apiClient.verifyTicket(token, qrPayloadToken)
+                  }
+                  onReconcilePayments={() => apiClient.reconcilePayments(token)}
+                  onRunBackgroundJobs={() => apiClient.runBackgroundJobs(token)}
                 />
               ) : (
                 <Navigate to="/" replace />

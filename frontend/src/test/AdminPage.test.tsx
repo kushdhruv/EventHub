@@ -67,4 +67,49 @@ describe('AdminPage', () => {
 
     expect(onAddInventory).toHaveBeenCalledWith('ev-1', 10);
   });
+
+  it('allows admin to verify a QR ticket and trigger reconciliation or background sweep', async () => {
+    const user = userEvent.setup();
+    const onVerifyTicket = vi.fn().mockResolvedValue({
+      verified: true,
+      ticket: {
+        id: 'tkt-1',
+        uniqueTicketCode: 'TKT-GATE001',
+        ticketStatus: 'USED',
+      },
+    });
+    const onReconcile = vi.fn().mockResolvedValue({
+      payments: { checkedCount: 1, confirmedCount: 1, failedCount: 0, latePaymentCount: 0 },
+      refunds: { checkedCount: 0, succeededCount: 0, failedCount: 0 },
+    });
+    const onRunJobs = vi.fn().mockResolvedValue({
+      skipped: false,
+      expiredCount: 1,
+      publishedOutboxCount: 2,
+    });
+
+    render(
+      <AdminPage
+        onLoadEvents={vi.fn().mockResolvedValue([])}
+        onCreateEvent={vi.fn()}
+        onUpdateEvent={vi.fn()}
+        onAddInventory={vi.fn()}
+        onDeleteEvent={vi.fn()}
+        onVerifyTicket={onVerifyTicket}
+        onReconcilePayments={onReconcile}
+        onRunBackgroundJobs={onRunJobs}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(/qr ticket token/i), 'signed.qr.token.12345');
+    await user.click(screen.getByRole('button', { name: /verify & redeem/i }));
+    expect(onVerifyTicket).toHaveBeenCalledWith('signed.qr.token.12345');
+    expect(await screen.findByText(/TKT-GATE001/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /reconcile payments/i }));
+    expect(onReconcile).toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /run expiry & outbox sweep/i }));
+    expect(onRunJobs).toHaveBeenCalled();
+  });
 });

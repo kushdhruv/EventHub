@@ -48,4 +48,21 @@ describe('EventsPage', () => {
       expect.any(String),
     );
   });
+
+  it('allows holding a 15-minute reservation when onReserve is provided', async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn().mockResolvedValue({
+      items: sampleEvents,
+      pagination: { page: 1, limit: 10, totalItems: 1, totalPages: 1 },
+    });
+    const onReserve = vi.fn().mockResolvedValue({ id: 'res-1', status: 'RESERVED' });
+
+    render(<EventsPage onSearch={onSearch} onBook={vi.fn()} onReserve={onReserve} />);
+
+    expect(await screen.findByText('Cloud Architecture Summit')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /book tickets/i }));
+    await user.click(screen.getByRole('button', { name: /hold reservation/i }));
+
+    expect(onReserve).toHaveBeenCalledWith('ev-1', 1, expect.any(String));
+  });
 });
