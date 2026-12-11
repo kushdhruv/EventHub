@@ -7,6 +7,9 @@ import { checkDatabaseHealth } from './database/prisma';
 import { errorHandlerMiddleware } from './middleware/error-handler';
 import { requestIdMiddleware } from './middleware/request-id';
 import { createAuthMiddleware } from './modules/identity/auth.middleware';
+import { createEventsRouter } from './modules/events/events.routes';
+import { PrismaEventsRepository } from './modules/events/events.repository';
+import { EventsService } from './modules/events/events.service';
 import { createIdentityRouter } from './modules/identity/identity.routes';
 import { IdentityService } from './modules/identity/identity.service';
 import { BcryptPasswordHasher } from './modules/identity/password-hasher';
@@ -14,11 +17,17 @@ import {
   JwtTokenService,
   parseDurationSeconds,
 } from './modules/identity/token-service';
+import { GeneralAdmissionInventoryService } from './modules/inventory/inventory.service';
 import { PrismaUsersRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
 import { createHealthHandler } from './observability/health';
+import { AuthorizationService } from './shared/authorization/policy';
 import type { Clock } from './shared/clock/clock';
 import { NotFoundError } from './shared/errors/app-error';
+import {
+  InMemoryDomainEventBus,
+  type DomainEventPublisher,
+} from './shared/events/domain-event';
 import type { AppLogger } from './shared/logging/logger';
 
 export interface AppDependencies {
@@ -27,6 +36,7 @@ export interface AppDependencies {
   checkDatabase: () => Promise<boolean>;
   corsOrigin: string;
   authRouter?: Router;
+  eventsRouter?: Router;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -47,6 +57,9 @@ export function createApp(deps: AppDependencies): Express {
   if (deps.authRouter) {
     app.use('/api/auth', deps.authRouter);
   }
+  if (deps.eventsRouter) {
+    app.use('/api/events', deps.eventsRouter);
+  }
 
   app.use((_req, _res, next) => {
     next(new NotFoundError('Route not found'));
@@ -62,7 +75,11 @@ export function createConfiguredApp(options: {
   env: EnvConfig;
   clock: Clock;
   logger: AppLogger;
+  eventBus?: DomainEventPublisher;
 }): Express {
+  const authz = new AuthorizationService();
+  const eventBus = options.eventBus ?? new InMemoryDomainEventBus();
+
   const usersRepository = new PrismaUsersRepository(options.prisma);
   const usersService = new UsersService(usersRepository);
   const passwordHasher = new BcryptPasswordHasher(
@@ -78,8 +95,26 @@ export function createConfiguredApp(options: {
     passwordHasher,
     tokenService,
   );
-  const { authenticate } = createAuthMiddleware(tokenService, identityService);
+  const { authenticate, requireAdmin } = createAuthMiddleware(
+    tokenService,
+    identityService,
+  );
   const authRouter = createIdentityRouter(identityService, authenticate);
+
+  const inventoryService = new GeneralAdmissionInventoryService(options.prisma);
+  const eventsRepository = new PrismaEventsRepository(options.prisma);
+  const eventsService = new EventsService(
+    eventsRepository,
+    inventoryService,
+    authz,
+    options.clock,
+    eventBus,
+  );
+  const eventsRouter = createEventsRouter(
+    eventsService,
+    authenticate,
+    requireAdmin,
+  );
 
   return createApp({
     clock: options.clock,
@@ -87,5 +122,6 @@ export function createConfiguredApp(options: {
     checkDatabase: () => checkDatabaseHealth(options.prisma),
     corsOrigin: options.env.CORS_ORIGIN,
     authRouter,
+    eventsRouter,
   });
 }
