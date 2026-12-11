@@ -66,6 +66,26 @@ export type DomainEventPayloadMap = {
     provider: string;
     reason?: string;
   };
+  'refund.initiated': {
+    refundId: string;
+    paymentId: string;
+    bookingId: string;
+    amountMinor: number;
+    currencyCode: string;
+  };
+  'refund.succeeded': {
+    refundId: string;
+    paymentId: string;
+    bookingId: string;
+    amountMinor: number;
+    currencyCode: string;
+  };
+  'refund.failed': {
+    refundId: string;
+    paymentId: string;
+    bookingId: string;
+    reason?: string;
+  };
 };
 
 export type DomainEventType = keyof DomainEventPayloadMap;

@@ -1,4 +1,5 @@
 import type { PaymentStatus, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import type { PrismaTx } from '../inventory/inventory.service';
 
 export interface PaymentRecord {
@@ -25,6 +26,15 @@ export interface CreatePaymentData {
   idempotencyKey: string;
 }
 
+export interface RecordWebhookInput {
+  provider: string;
+  providerEventId: string;
+  eventType: string;
+  providerReference: string | null;
+  payloadHash: string;
+  processedAt: Date;
+}
+
 export interface PaymentsRepository {
   findByBookingAndIdempotencyKey(
     bookingId: string,
@@ -37,6 +47,11 @@ export interface PaymentsRepository {
     tx?: PrismaTx,
   ): Promise<PaymentRecord | null>;
   findByBookingId(bookingId: string, tx?: PrismaTx): Promise<PaymentRecord[]>;
+  findLatestSucceededByBookingId(
+    bookingId: string,
+    tx?: PrismaTx,
+  ): Promise<PaymentRecord | null>;
+  findPendingByProvider(provider: string): Promise<PaymentRecord[]>;
   create(data: CreatePaymentData, tx?: PrismaTx): Promise<PaymentRecord>;
   markSucceededIfPending(
     id: string,
@@ -47,6 +62,10 @@ export interface PaymentsRepository {
     failureReason: string | null,
     tx?: PrismaTx,
   ): Promise<PaymentRecord | null>;
+  tryRecordWebhookEvent(
+    data: RecordWebhookInput,
+    tx?: PrismaTx,
+  ): Promise<boolean>;
 }
 
 export class PrismaPaymentsRepository implements PaymentsRepository {
@@ -90,6 +109,23 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     });
   }
 
+  async findLatestSucceededByBookingId(
+    bookingId: string,
+    tx?: PrismaTx,
+  ): Promise<PaymentRecord | null> {
+    return this.client(tx).payment.findFirst({
+      where: { bookingId, paymentStatus: 'SUCCEEDED' },
+      orderBy: [{ createdAt: 'desc' }],
+    });
+  }
+
+  async findPendingByProvider(provider: string): Promise<PaymentRecord[]> {
+    return this.prisma.payment.findMany({
+      where: { provider, paymentStatus: 'PENDING' },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
   async create(
     data: CreatePaymentData,
     tx?: PrismaTx,
@@ -128,5 +164,25 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
       return null;
     }
     return db.payment.findUnique({ where: { id } });
+  }
+
+  async tryRecordWebhookEvent(
+    data: RecordWebhookInput,
+    tx?: PrismaTx,
+  ): Promise<boolean> {
+    try {
+      await this.client(tx).webhookEvent.create({
+        data,
+      });
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return false;
+      }
+      throw error;
+    }
   }
 }

@@ -9,6 +9,7 @@ declare global {
     interface Request {
       requestId: string;
       log: AppLogger;
+      rawBody?: string;
     }
   }
 }

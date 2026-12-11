@@ -128,9 +128,16 @@ npm run build
 | `POST` | `/api/events/:id/inventory` | `ADMIN` (DB-verified) | Add ticket inventory via `InventoryService` |
 | `DELETE` | `/api/events/:id` | `ADMIN` (DB-verified) | Delete event only if zero historical bookings exist |
 | `POST` | `/api/bookings` | Bearer JWT | Atomically reserve inventory & create `CONFIRMED` booking (`Idempotency-Key` supported) |
-| `GET` | `/api/bookings` | Bearer JWT | List caller's bookings sorted newest first (including `CANCELLED`) |
+| `POST` | `/api/bookings/reserve` | Bearer JWT | Create temporary `RESERVED` booking with `expiresAt` (`Idempotency-Key` supported) |
+| `GET` | `/api/bookings` | Bearer JWT | List caller's bookings sorted newest first (including `CANCELLED` & `EXPIRED`) |
 | `GET` | `/api/bookings/:id` | Bearer JWT + Owner/Admin | View single booking with ownership check |
 | `POST` | `/api/bookings/:id/cancel` | Bearer JWT + Owner/Admin | Atomically cancel before event start & restore inventory once |
+| `POST` | `/api/bookings/:id/payments` | Bearer JWT + Owner/Admin | Initiate idempotent payment attempt via `PaymentProviderAdapter` |
+| `GET` | `/api/bookings/:id/payments` | Bearer JWT + Owner/Admin | List payment attempts for booking |
+| `POST` | `/api/bookings/:id/refunds` | Bearer JWT + Owner/Admin | Request idempotent partial or full refund on succeeded payment |
+| `GET` | `/api/bookings/:id/refunds` | Bearer JWT + Owner/Admin | List refund records for booking |
+| `POST` | `/api/webhooks/payments/:provider` | HMAC Signature | Process signed `payment.*` / `refund.*` webhooks with duplicate protection |
+| `POST` | `/api/admin/payments/reconcile` | `ADMIN` (DB-verified) | Reconcile pending payments and refunds against provider status |
 
 ---
 
@@ -149,13 +156,15 @@ npm run build
 ## Verified Test & Coverage Report
 
 - **Backend (`vitest run --coverage` against PostgreSQL 16):**
-  - **21 test files passed, 60 tests passed** (Unit, PostgreSQL Integration, Concurrency, and Hardening suites).
-  - **Overall Backend Line/Statement Coverage:** **93.96%** (target: ≥ 90%), **Branch:** **87.06%**, **Function:** **98.29%**.
-    - `bookings.service.ts`: `96.56%`
+  - **24 test files passed, 68 tests passed** (Stage 1 + Stage 2 M9–M10 Unit, PostgreSQL Integration, Concurrency, and Hardening suites).
+  - **Overall Backend Line/Statement Coverage:** **92.06%** (target: ≥ 90%), **Branch:** **81.43%**, **Function:** **98.36%**.
+    - `bookings.service.ts`: `97.25%`
     - `events.service.ts`: `95.76%`
     - `identity.service.ts`: `93.75%`
     - `inventory.service.ts`: `98.93%`
     - `users.service.ts`: `100%`
+    - `payments` module: `89.92%` (`webhooks.routes.ts`: `97.77%`, `simulated-gateway.adapter.ts`: `93.1%`)
+    - `refunds` module: `83.41%` (`refunds.routes.ts`: `93.61%`)
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
   - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**.
 - **Frontend (`vitest run` + `vite build`):**

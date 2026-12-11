@@ -27,6 +27,12 @@ enum PaymentStatus {
   CANCELLED
 }
 
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
 model User {
   id           String   @id @default(uuid()) @db.Uuid
   name         String
@@ -84,6 +90,7 @@ model Booking {
   event              Event               @relation(fields: [eventId], references: [id], onDelete: Restrict)
   idempotencyRecords IdempotencyRecord[]
   payments           Payment[]
+  refunds            Refund[]
 
   @@index([userId, bookedAt(sort: Desc)])
   @@index([eventId])
@@ -121,10 +128,49 @@ model Payment {
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  refunds Refund[]
 
   @@unique([bookingId, idempotencyKey])
   @@unique([provider, providerReference])
   @@index([bookingId, createdAt(sort: Desc)])
   @@map("payments")
+}
+
+model Refund {
+  id                      String       @id @default(uuid()) @db.Uuid
+  paymentId               String       @map("payment_id") @db.Uuid
+  bookingId               String       @map("booking_id") @db.Uuid
+  amountMinor             Int          @map("amount_minor")
+  currencyCode            String       @map("currency_code") @db.VarChar(3)
+  provider                String
+  providerRefundReference String?      @map("provider_refund_reference")
+  refundStatus            RefundStatus @default(PENDING) @map("refund_status")
+  idempotencyKey          String       @map("idempotency_key")
+  reason                  String
+  failureReason           String?      @map("failure_reason")
+  createdAt               DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, idempotencyKey])
+  @@unique([provider, providerRefundReference])
+  @@index([bookingId, createdAt(sort: Desc)])
+  @@index([paymentId])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  provider          String
+  providerEventId   String   @map("provider_event_id")
+  eventType         String   @map("event_type")
+  providerReference String?  @map("provider_reference")
+  payloadHash       String   @map("payload_hash")
+  processedAt       DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+
+  @@unique([provider, providerEventId])
+  @@map("webhook_events")
 }

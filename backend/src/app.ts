@@ -24,10 +24,15 @@ import {
 } from './modules/identity/token-service';
 import { GeneralAdmissionInventoryService } from './modules/inventory/inventory.service';
 import type { PaymentProviderAdapter } from './modules/payments/payment-provider';
+import { createAdminPaymentsRouter } from './modules/payments/admin-payments.routes';
 import { PrismaPaymentsRepository } from './modules/payments/payments.repository';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { PaymentsService } from './modules/payments/payments.service';
 import { SimulatedGatewayAdapter } from './modules/payments/simulated-gateway.adapter';
+import { createWebhooksRouter } from './modules/payments/webhooks.routes';
+import { PrismaRefundsRepository } from './modules/refunds/refunds.repository';
+import { createRefundsRouter } from './modules/refunds/refunds.routes';
+import { RefundsService } from './modules/refunds/refunds.service';
 import { PrismaUsersRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
 import { createHealthHandler } from './observability/health';
@@ -49,6 +54,9 @@ export interface AppDependencies {
   eventsRouter?: Router;
   bookingsRouter?: Router;
   paymentsRouter?: Router;
+  refundsRouter?: Router;
+  webhooksRouter?: Router;
+  adminPaymentsRouter?: Router;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -61,7 +69,14 @@ export function createApp(deps: AppDependencies): Express {
       credentials: true,
     }),
   );
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
   app.use(requestIdMiddleware(deps.logger));
 
   app.get('/health', createHealthHandler(deps.clock, deps.checkDatabase));
@@ -77,6 +92,15 @@ export function createApp(deps: AppDependencies): Express {
   }
   if (deps.paymentsRouter) {
     app.use('/api/bookings', deps.paymentsRouter);
+  }
+  if (deps.refundsRouter) {
+    app.use('/api/bookings', deps.refundsRouter);
+  }
+  if (deps.webhooksRouter) {
+    app.use('/api/webhooks/payments', deps.webhooksRouter);
+  }
+  if (deps.adminPaymentsRouter) {
+    app.use('/api/admin/payments', deps.adminPaymentsRouter);
   }
 
   app.use((_req, _res, next) => {
@@ -164,7 +188,28 @@ export function createConfiguredApp(options: {
     bookingCoordinator,
     bookingLifecycle,
   );
+  const refundsRepository = new PrismaRefundsRepository(options.prisma);
+  const refundsService = new RefundsService(
+    refundsRepository,
+    paymentsService,
+    bookingCoordinator,
+    paymentProvider,
+    authz,
+    options.clock,
+    eventBus,
+    (fn) => options.prisma.$transaction((tx) => fn(tx)),
+  );
+  paymentsService.setRefundOutcomeHandler(refundsService);
+
   const paymentsRouter = createPaymentsRouter(paymentsService, authenticate);
+  const refundsRouter = createRefundsRouter(refundsService, authenticate);
+  const webhooksRouter = createWebhooksRouter(paymentsService);
+  const adminPaymentsRouter = createAdminPaymentsRouter(
+    paymentsService,
+    refundsService,
+    authenticate,
+    requireAdmin,
+  );
 
   return createApp({
     clock: options.clock,
@@ -175,5 +220,8 @@ export function createConfiguredApp(options: {
     eventsRouter,
     bookingsRouter,
     paymentsRouter,
+    refundsRouter,
+    webhooksRouter,
+    adminPaymentsRouter,
   });
 }

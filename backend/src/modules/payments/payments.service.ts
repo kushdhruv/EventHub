@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { BookingStatus } from '@prisma/client';
 import type {
   AuthorizationService,
@@ -8,6 +8,7 @@ import type { Clock } from '../../shared/clock/clock';
 import {
   ConflictError,
   NotFoundError,
+  UnauthorizedError,
   UnprocessableEntityError,
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
@@ -48,10 +49,45 @@ export interface BookingPaymentCoordinator {
   ): Promise<boolean>;
 }
 
+export interface RefundOutcomeHandler {
+  processRefundOutcome(
+    params: {
+      provider: string;
+      providerRefundReference: string;
+      outcome: 'SUCCEEDED' | 'FAILED';
+      failureReason?: string;
+    },
+    tx?: PrismaTx,
+  ): Promise<unknown>;
+}
+
 export interface InitiatePaymentResult {
   payment: PaymentRecord;
   checkoutUrl?: string;
   replayed: boolean;
+}
+
+export interface PaymentReconciliationSummary {
+  checkedCount: number;
+  confirmedCount: number;
+  failedCount: number;
+  latePaymentCount: number;
+}
+
+export interface WebhookInput {
+  provider: string;
+  rawBody: string;
+  signature: string;
+  payload: {
+    eventId: string;
+    eventType:
+      | 'payment.succeeded'
+      | 'payment.failed'
+      | 'refund.succeeded'
+      | 'refund.failed';
+    providerReference: string;
+    failureReason?: string;
+  };
 }
 
 export class PaymentsService {
@@ -64,7 +100,12 @@ export class PaymentsService {
     private readonly runInTransaction: TransactionRunner,
     private readonly bookingCoordinator?: BookingPaymentCoordinator,
     private readonly lifecycle?: BookingLifecycle,
+    private refundOutcomeHandler?: RefundOutcomeHandler,
   ) {}
+
+  setRefundOutcomeHandler(handler: RefundOutcomeHandler): void {
+    this.refundOutcomeHandler = handler;
+  }
 
   async initiatePayment(
     subject: AuthSubject,
@@ -160,15 +201,18 @@ export class PaymentsService {
     };
   }
 
-  async processPaymentOutcome(params: {
-    provider: string;
-    providerReference: string;
-    outcome: 'SUCCEEDED' | 'FAILED';
-    failureReason?: string;
-  }): Promise<{ payment: PaymentRecord; bookingStatus: BookingStatus }> {
+  async processPaymentOutcome(
+    params: {
+      provider: string;
+      providerReference: string;
+      outcome: 'SUCCEEDED' | 'FAILED';
+      failureReason?: string;
+    },
+    existingTx?: PrismaTx,
+  ): Promise<{ payment: PaymentRecord; bookingStatus: BookingStatus }> {
     const now = this.clock.now();
 
-    const result = await this.runInTransaction(async (tx) => {
+    const execute = async (tx: PrismaTx) => {
       const payment = await this.paymentsRepository.findByProviderReference(
         params.provider,
         params.providerReference,
@@ -237,7 +281,11 @@ export class PaymentsService {
         bookingStatus: 'CONFIRMED' as BookingStatus,
         bookingSnapshot: booking,
       };
-    });
+    };
+
+    const result = existingTx
+      ? await execute(existingTx)
+      : await this.runInTransaction(execute);
 
     if (params.outcome === 'SUCCEEDED') {
       await this.eventBus.publish({
@@ -288,6 +336,154 @@ export class PaymentsService {
       payment: result.payment,
       bookingStatus: result.bookingStatus,
     };
+  }
+
+  async handleWebhook(
+    input: WebhookInput,
+  ): Promise<{ received: true; duplicate: boolean }> {
+    if (input.provider !== this.providerAdapter.providerName) {
+      throw new NotFoundError(`Unsupported payment provider: ${input.provider}`);
+    }
+
+    if (
+      !input.signature ||
+      !this.providerAdapter.verifyWebhookSignature(input.rawBody, input.signature)
+    ) {
+      throw new UnauthorizedError('Invalid webhook signature');
+    }
+
+    const payloadHash = createHash('sha256')
+      .update(input.rawBody)
+      .digest('hex');
+
+    const duplicate = await this.runInTransaction(async (tx) => {
+      const recorded = await this.paymentsRepository.tryRecordWebhookEvent(
+        {
+          provider: input.provider,
+          providerEventId: input.payload.eventId,
+          eventType: input.payload.eventType,
+          providerReference: input.payload.providerReference,
+          payloadHash,
+          processedAt: this.clock.now(),
+        },
+        tx,
+      );
+
+      if (!recorded) {
+        return true;
+      }
+
+      if (
+        input.payload.eventType === 'payment.succeeded' ||
+        input.payload.eventType === 'payment.failed'
+      ) {
+        await this.processPaymentOutcome(
+          {
+            provider: input.provider,
+            providerReference: input.payload.providerReference,
+            outcome:
+              input.payload.eventType === 'payment.succeeded'
+                ? 'SUCCEEDED'
+                : 'FAILED',
+            ...(input.payload.failureReason !== undefined
+              ? { failureReason: input.payload.failureReason }
+              : {}),
+          },
+          tx,
+        );
+      } else if (
+        this.refundOutcomeHandler &&
+        (input.payload.eventType === 'refund.succeeded' ||
+          input.payload.eventType === 'refund.failed')
+      ) {
+        await this.refundOutcomeHandler.processRefundOutcome(
+          {
+            provider: input.provider,
+            providerRefundReference: input.payload.providerReference,
+            outcome:
+              input.payload.eventType === 'refund.succeeded'
+                ? 'SUCCEEDED'
+                : 'FAILED',
+            ...(input.payload.failureReason !== undefined
+              ? { failureReason: input.payload.failureReason }
+              : {}),
+          },
+          tx,
+        );
+      }
+
+      return false;
+    });
+
+    return { received: true, duplicate };
+  }
+
+  async reconcilePendingPayments(
+    subject?: AuthSubject,
+  ): Promise<PaymentReconciliationSummary> {
+    if (subject) {
+      this.authz.assertCan(subject, 'payment:reconcile');
+    }
+
+    const pending = await this.paymentsRepository.findPendingByProvider(
+      this.providerAdapter.providerName,
+    );
+
+    let confirmedCount = 0;
+    let failedCount = 0;
+    let latePaymentCount = 0;
+
+    for (const payment of pending) {
+      if (!payment.providerReference) continue;
+      const status = await this.providerAdapter.getPaymentStatus(
+        payment.providerReference,
+      );
+      if (status.outcome === 'PENDING') continue;
+
+      try {
+        await this.processPaymentOutcome({
+          provider: payment.provider,
+          providerReference: payment.providerReference,
+          outcome: status.outcome,
+          ...(status.failureReason !== undefined
+            ? { failureReason: status.failureReason }
+            : {}),
+        });
+        if (status.outcome === 'SUCCEEDED') {
+          confirmedCount += 1;
+        } else {
+          failedCount += 1;
+        }
+      } catch (error) {
+        if (
+          error instanceof UnprocessableEntityError &&
+          error.code === 'LATE_PAYMENT_FOR_INACTIVE_BOOKING'
+        ) {
+          latePaymentCount += 1;
+        } else if (
+          error instanceof ConflictError &&
+          error.code === 'DUPLICATE_PAYMENT_CONFIRMATION'
+        ) {
+          // Already confirmed concurrently
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    return {
+      checkedCount: pending.length,
+      confirmedCount,
+      failedCount,
+      latePaymentCount,
+    };
+  }
+
+  async findLatestSucceededPaymentForBooking(
+    bookingId: string,
+    tx?: PrismaTx,
+  ): Promise<PaymentRecord | null> {
+    return this.paymentsRepository.findLatestSucceededByBookingId(bookingId, tx);
   }
 
   async listBookingPayments(

@@ -2,8 +2,11 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type {
   InitiatePaymentRequest,
   InitiatePaymentResponse,
+  InitiateRefundRequest,
+  InitiateRefundResponse,
   PaymentProviderAdapter,
   ProviderPaymentStatusResult,
+  ProviderRefundStatusResult,
 } from './payment-provider';
 
 /**
@@ -13,6 +16,7 @@ import type {
 export class SimulatedGatewayAdapter implements PaymentProviderAdapter {
   public readonly providerName = 'SIMULATED_GATEWAY';
   private readonly statuses = new Map<string, ProviderPaymentStatusResult>();
+  private readonly refundStatuses = new Map<string, ProviderRefundStatusResult>();
 
   constructor(private readonly webhookSecret: string) {}
 
@@ -48,6 +52,43 @@ export class SimulatedGatewayAdapter implements PaymentProviderAdapter {
     return (
       this.statuses.get(providerReference) ?? {
         providerReference,
+        outcome: 'PENDING',
+      }
+    );
+  }
+
+  async initiateRefund(
+    _request: InitiateRefundRequest,
+  ): Promise<InitiateRefundResponse> {
+    const providerRefundReference = `simref_${randomUUID()}`;
+    this.refundStatuses.set(providerRefundReference, {
+      providerRefundReference,
+      outcome: 'PENDING',
+    });
+    return {
+      providerRefundReference,
+      immediateOutcome: 'PENDING',
+    };
+  }
+
+  setSimulatedRefundStatus(
+    providerRefundReference: string,
+    outcome: 'PENDING' | 'SUCCEEDED' | 'FAILED',
+    failureReason?: string,
+  ): void {
+    this.refundStatuses.set(providerRefundReference, {
+      providerRefundReference,
+      outcome,
+      ...(failureReason !== undefined ? { failureReason } : {}),
+    });
+  }
+
+  async getRefundStatus(
+    providerRefundReference: string,
+  ): Promise<ProviderRefundStatusResult> {
+    return (
+      this.refundStatuses.get(providerRefundReference) ?? {
+        providerRefundReference,
         outcome: 'PENDING',
       }
     );
