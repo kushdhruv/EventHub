@@ -19,6 +19,8 @@ export function getTestEnv(): EnvConfig {
     JWT_EXPIRES_IN: '1h',
     CORS_ORIGIN: 'http://localhost:5173',
     LOG_LEVEL: 'silent',
+    RESERVATION_TTL_SECONDS: 900,
+    PAYMENT_WEBHOOK_SECRET: 'integration-test-webhook-secret',
   };
 }
 
@@ -28,6 +30,6 @@ export function createTestPrisma(): PrismaClient {
 
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE idempotency_records, bookings, events, users RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE payments, idempotency_records, bookings, events, users RESTART IDENTITY CASCADE',
   );
 }

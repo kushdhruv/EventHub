@@ -7,6 +7,7 @@ import { checkDatabaseHealth } from './database/prisma';
 import { errorHandlerMiddleware } from './middleware/error-handler';
 import { requestIdMiddleware } from './middleware/request-id';
 import { BookingLifecycle } from './modules/bookings/booking-lifecycle';
+import { PrismaBookingPaymentCoordinator } from './modules/bookings/booking-payment-coordinator';
 import { PrismaBookingsRepository } from './modules/bookings/bookings.repository';
 import { createBookingsRouter } from './modules/bookings/bookings.routes';
 import { BookingsService } from './modules/bookings/bookings.service';
@@ -22,6 +23,11 @@ import {
   parseDurationSeconds,
 } from './modules/identity/token-service';
 import { GeneralAdmissionInventoryService } from './modules/inventory/inventory.service';
+import type { PaymentProviderAdapter } from './modules/payments/payment-provider';
+import { PrismaPaymentsRepository } from './modules/payments/payments.repository';
+import { createPaymentsRouter } from './modules/payments/payments.routes';
+import { PaymentsService } from './modules/payments/payments.service';
+import { SimulatedGatewayAdapter } from './modules/payments/simulated-gateway.adapter';
 import { PrismaUsersRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
 import { createHealthHandler } from './observability/health';
@@ -42,6 +48,7 @@ export interface AppDependencies {
   authRouter?: Router;
   eventsRouter?: Router;
   bookingsRouter?: Router;
+  paymentsRouter?: Router;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -68,6 +75,9 @@ export function createApp(deps: AppDependencies): Express {
   if (deps.bookingsRouter) {
     app.use('/api/bookings', deps.bookingsRouter);
   }
+  if (deps.paymentsRouter) {
+    app.use('/api/bookings', deps.paymentsRouter);
+  }
 
   app.use((_req, _res, next) => {
     next(new NotFoundError('Route not found'));
@@ -84,6 +94,7 @@ export function createConfiguredApp(options: {
   clock: Clock;
   logger: AppLogger;
   eventBus?: DomainEventPublisher;
+  paymentProvider?: PaymentProviderAdapter;
 }): Express {
   const authz = new AuthorizationService();
   const eventBus = options.eventBus ?? new InMemoryDomainEventBus();
@@ -134,8 +145,26 @@ export function createConfiguredApp(options: {
     options.clock,
     eventBus,
     (fn) => options.prisma.$transaction((tx) => fn(tx)),
+    options.env.RESERVATION_TTL_SECONDS,
   );
   const bookingsRouter = createBookingsRouter(bookingsService, authenticate);
+
+  const paymentsRepository = new PrismaPaymentsRepository(options.prisma);
+  const paymentProvider =
+    options.paymentProvider ??
+    new SimulatedGatewayAdapter(options.env.PAYMENT_WEBHOOK_SECRET);
+  const bookingCoordinator = new PrismaBookingPaymentCoordinator(options.prisma);
+  const paymentsService = new PaymentsService(
+    paymentsRepository,
+    paymentProvider,
+    authz,
+    options.clock,
+    eventBus,
+    (fn) => options.prisma.$transaction((tx) => fn(tx)),
+    bookingCoordinator,
+    bookingLifecycle,
+  );
+  const paymentsRouter = createPaymentsRouter(paymentsService, authenticate);
 
   return createApp({
     clock: options.clock,
@@ -145,5 +174,6 @@ export function createConfiguredApp(options: {
     authRouter,
     eventsRouter,
     bookingsRouter,
+    paymentsRouter,
   });
 }

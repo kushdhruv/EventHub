@@ -31,9 +31,20 @@ export interface CreateBookingResult {
   replayed: boolean;
 }
 
-function fingerprintBookingRequest(input: CreateBookingInput): string {
+type AllocationMode = 'INSTANT' | 'RESERVE';
+
+function fingerprintBookingRequest(
+  input: CreateBookingInput,
+  mode: AllocationMode,
+): string {
   return createHash('sha256')
-    .update(JSON.stringify({ eventId: input.eventId, tickets: input.tickets }))
+    .update(
+      JSON.stringify({
+        eventId: input.eventId,
+        tickets: input.tickets,
+        mode,
+      }),
+    )
     .digest('hex');
 }
 
@@ -46,6 +57,7 @@ export class BookingsService {
     private readonly clock: Clock,
     private readonly eventBus: DomainEventPublisher,
     private readonly runInTransaction: TransactionRunner,
+    private readonly reservationTtlSeconds = 900,
   ) {}
 
   async createBooking(
@@ -53,9 +65,26 @@ export class BookingsService {
     input: CreateBookingInput,
     idempotencyKey?: string,
   ): Promise<CreateBookingResult> {
+    return this.allocateBooking(subject, input, 'INSTANT', idempotencyKey);
+  }
+
+  async createReservation(
+    subject: AuthSubject,
+    input: CreateBookingInput,
+    idempotencyKey?: string,
+  ): Promise<CreateBookingResult> {
+    return this.allocateBooking(subject, input, 'RESERVE', idempotencyKey);
+  }
+
+  private async allocateBooking(
+    subject: AuthSubject,
+    input: CreateBookingInput,
+    mode: AllocationMode,
+    idempotencyKey?: string,
+  ): Promise<CreateBookingResult> {
     this.authz.assertCan(subject, 'event:book');
 
-    const fingerprint = fingerprintBookingRequest(input);
+    const fingerprint = fingerprintBookingRequest(input, mode);
 
     if (idempotencyKey !== undefined) {
       const existing = await this.bookingsRepository.findIdempotencyRecord(
@@ -68,6 +97,14 @@ export class BookingsService {
     }
 
     const now = this.clock.now();
+    const expiresAt =
+      mode === 'RESERVE'
+        ? new Date(now.getTime() + this.reservationTtlSeconds * 1000)
+        : null;
+    const status =
+      mode === 'RESERVE'
+        ? this.lifecycle.initialReservationStatus()
+        : this.lifecycle.initialStatus();
 
     let booking: BookingWithEventRecord;
     try {
@@ -105,7 +142,8 @@ export class BookingsService {
             totalPriceMinor: totalMoney.amountMinor,
             currencyCode: unitMoney.currencyCode,
             bookedAt: now,
-            status: this.lifecycle.initialStatus(),
+            status,
+            expiresAt,
           },
           tx,
         );
@@ -133,19 +171,36 @@ export class BookingsService {
       throw error;
     }
 
-    await this.eventBus.publish({
-      eventId: randomUUID(),
-      type: 'booking.confirmed',
-      occurredAt: this.clock.now(),
-      payload: {
-        bookingId: booking.id,
-        eventId: booking.eventId,
-        userId: booking.userId,
-        tickets: booking.tickets,
-        totalPriceMinor: booking.totalPriceMinor,
-        currencyCode: booking.currencyCode,
-      },
-    });
+    if (mode === 'RESERVE' && booking.expiresAt) {
+      await this.eventBus.publish({
+        eventId: randomUUID(),
+        type: 'booking.reserved',
+        occurredAt: this.clock.now(),
+        payload: {
+          bookingId: booking.id,
+          eventId: booking.eventId,
+          userId: booking.userId,
+          tickets: booking.tickets,
+          totalPriceMinor: booking.totalPriceMinor,
+          currencyCode: booking.currencyCode,
+          expiresAt: booking.expiresAt,
+        },
+      });
+    } else {
+      await this.eventBus.publish({
+        eventId: randomUUID(),
+        type: 'booking.confirmed',
+        occurredAt: this.clock.now(),
+        payload: {
+          bookingId: booking.id,
+          eventId: booking.eventId,
+          userId: booking.userId,
+          tickets: booking.tickets,
+          totalPriceMinor: booking.totalPriceMinor,
+          currencyCode: booking.currencyCode,
+        },
+      });
+    }
 
     return { booking, replayed: false };
   }
@@ -228,7 +283,7 @@ export class BookingsService {
       );
       if (!updated) {
         throw new ConflictError(
-          'Booking is already cancelled',
+          'Booking is already cancelled or expired',
           'BOOKING_ALREADY_CANCELLED',
         );
       }

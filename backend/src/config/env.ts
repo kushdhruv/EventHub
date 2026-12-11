@@ -12,6 +12,11 @@ const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+  RESERVATION_TTL_SECONDS: z.coerce.number().int().min(30).max(86400).default(900),
+  PAYMENT_WEBHOOK_SECRET: z
+    .string()
+    .min(16, 'PAYMENT_WEBHOOK_SECRET must be at least 16 characters long')
+    .default('dev-webhook-secret-change-in-production'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

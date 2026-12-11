@@ -12,7 +12,9 @@ export type AuthAction =
   | 'event:manage'
   | 'event:book'
   | 'booking:read'
-  | 'booking:cancel';
+  | 'booking:cancel'
+  | 'booking:pay'
+  | 'payment:read';
 
 export interface AuthResource {
   ownerUserId?: string;
@@ -37,6 +39,8 @@ export class AuthorizationService {
         return false;
       case 'booking:read':
       case 'booking:cancel':
+      case 'booking:pay':
+      case 'payment:read':
         return resource?.ownerUserId !== undefined && resource.ownerUserId === subject.userId;
       default:
         return false;

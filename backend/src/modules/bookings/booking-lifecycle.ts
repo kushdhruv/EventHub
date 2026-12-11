@@ -5,22 +5,53 @@ import {
 } from '../../shared/errors/app-error';
 
 const ALLOWED_TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
+  RESERVED: ['PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED', 'EXPIRED'],
+  PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED', 'EXPIRED'],
   CONFIRMED: ['CANCELLED'],
   CANCELLED: [],
+  EXPIRED: [],
 };
 
 /**
- * Centralized booking state machine.
- * Future stages can add RESERVED, PENDING_PAYMENT, and EXPIRED transitions here
- * without spreading status conditionals across controllers or UI components.
+ * Centralized booking state machine governing Stage 1 instant confirmations
+ * and Stage 2 reservation / payment / expiry transitions.
  */
 export class BookingLifecycle {
   initialStatus(): BookingStatus {
     return 'CONFIRMED';
   }
 
+  initialReservationStatus(): BookingStatus {
+    return 'RESERVED';
+  }
+
   canTransition(from: BookingStatus, to: BookingStatus): boolean {
     return ALLOWED_TRANSITIONS[from].includes(to);
+  }
+
+  assertPayable(params: {
+    status: BookingStatus;
+    expiresAt: Date | null;
+    now: Date;
+  }): void {
+    if (params.status === 'EXPIRED') {
+      throw new UnprocessableEntityError(
+        'Reservation has expired',
+        'RESERVATION_EXPIRED',
+      );
+    }
+    if (!this.canTransition(params.status, 'CONFIRMED')) {
+      throw new ConflictError(
+        `Cannot pay for booking in status ${params.status}`,
+        'INVALID_BOOKING_TRANSITION',
+      );
+    }
+    if (params.expiresAt !== null && params.expiresAt <= params.now) {
+      throw new UnprocessableEntityError(
+        'Reservation has expired',
+        'RESERVATION_EXPIRED',
+      );
+    }
   }
 
   assertCancellable(params: {
@@ -32,6 +63,13 @@ export class BookingLifecycle {
       throw new ConflictError(
         'Booking is already cancelled',
         'BOOKING_ALREADY_CANCELLED',
+      );
+    }
+
+    if (params.status === 'EXPIRED') {
+      throw new ConflictError(
+        'Expired reservation cannot be cancelled',
+        'BOOKING_EXPIRED',
       );
     }
 

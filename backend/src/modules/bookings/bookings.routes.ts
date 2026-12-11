@@ -30,6 +30,29 @@ export function createBookingsRouter(
     }
   });
 
+  router.post(
+    '/reserve',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const input = parseWithSchema(createBookingSchema, req.body);
+        const rawKey = req.header('idempotency-key');
+        const idempotencyKey =
+          rawKey !== undefined
+            ? parseWithSchema(idempotencyKeySchema, rawKey)
+            : undefined;
+
+        const result = await bookingsService.createReservation(
+          req.auth!,
+          input,
+          idempotencyKey,
+        );
+        res.status(result.replayed ? 200 : 201).json({ booking: result.booking });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = parseWithSchema(bookingIdParamSchema, req.params);

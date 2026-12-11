@@ -38,6 +38,7 @@ export interface CreateBookingData {
   currencyCode: string;
   bookedAt: Date;
   status: BookingStatus;
+  expiresAt?: Date | null;
 }
 
 export interface IdempotencyRecordData {
@@ -121,6 +122,7 @@ export class PrismaBookingsRepository implements BookingsRepository {
         currencyCode: data.currencyCode,
         bookedAt: data.bookedAt,
         status: data.status,
+        ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}),
       },
       include: { event: { select: EVENT_SUMMARY_SELECT } },
     });
@@ -151,7 +153,10 @@ export class PrismaBookingsRepository implements BookingsRepository {
   ): Promise<BookingWithEventRecord | null> {
     const db = this.client(tx);
     const result = await db.booking.updateMany({
-      where: { id, status: 'CONFIRMED' },
+      where: {
+        id,
+        status: { in: ['RESERVED', 'PENDING_PAYMENT', 'CONFIRMED'] },
+      },
       data: {
         status: 'CANCELLED',
         cancelledAt,

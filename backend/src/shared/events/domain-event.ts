@@ -16,6 +16,15 @@ export type DomainEventPayloadMap = {
     seatsAvailableAfter: number;
     updatedByUserId: string;
   };
+  'booking.reserved': {
+    bookingId: string;
+    eventId: string;
+    userId: string;
+    tickets: number;
+    totalPriceMinor: number;
+    currencyCode: string;
+    expiresAt: Date;
+  };
   'booking.confirmed': {
     bookingId: string;
     eventId: string;
@@ -29,6 +38,33 @@ export type DomainEventPayloadMap = {
     eventId: string;
     userId: string;
     restoredTickets: number;
+  };
+  'booking.expired': {
+    bookingId: string;
+    eventId: string;
+    userId: string;
+    restoredTickets: number;
+  };
+  'payment.initiated': {
+    paymentId: string;
+    bookingId: string;
+    provider: string;
+    amountMinor: number;
+    currencyCode: string;
+  };
+  'payment.succeeded': {
+    paymentId: string;
+    bookingId: string;
+    provider: string;
+    providerReference: string | null;
+    amountMinor: number;
+    currencyCode: string;
+  };
+  'payment.failed': {
+    paymentId: string;
+    bookingId: string;
+    provider: string;
+    reason?: string;
   };
 };
 
