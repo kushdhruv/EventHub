@@ -1,6 +1,14 @@
-import { Plus, QrCode, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  Armchair,
+  CalendarPlus,
+  CalendarRange,
+  QrCode,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Dialog } from '../components/ui/Dialog';
+import { formatFriendlyDate, getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import { invalidateCachePrefix } from '../lib/query-cache';
 import type {
@@ -87,6 +95,8 @@ export function AdminPage({
     void load();
   }, [load]);
 
+  const totalOpenSeats = events.reduce((sum, ev) => sum + ev.seatsAvailable, 0);
+
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -108,7 +118,7 @@ export function AdminPage({
       setCategory('');
       setStartsAt('');
       invalidateCachePrefix('events:');
-      setNotice('Event created successfully.');
+      setNotice('New event is live.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create event');
@@ -145,7 +155,7 @@ export function AdminPage({
       await onDeleteEvent(eventId);
       invalidateCachePrefix('events:');
       setEvents((prev) => prev.filter((ev) => ev.id !== eventId));
-      setNotice('Event deleted.');
+      setNotice('Event removed.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete event');
     }
@@ -163,7 +173,7 @@ export function AdminPage({
       });
       invalidateCachePrefix('events:');
       setEditing(null);
-      setNotice('Event metadata updated.');
+      setNotice('Event details updated.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update event');
@@ -191,7 +201,7 @@ export function AdminPage({
     try {
       const res = await onReconcilePayments();
       setNotice(
-        `Reconciled ${res.payments.checkedCount} payment(s) (${res.payments.confirmedCount} confirmed) and ${res.refunds.checkedCount} refund(s) (${res.refunds.succeededCount} succeeded).`,
+        `Checked ${res.payments.checkedCount} payment(s) (${res.payments.confirmedCount} confirmed) and ${res.refunds.checkedCount} refund(s).`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Reconciliation failed');
@@ -205,28 +215,62 @@ export function AdminPage({
     try {
       const res = await onRunBackgroundJobs();
       setNotice(
-        `Sweep completed: ${res.expiredCount ?? 0} reservation(s) expired, ${res.publishedOutboxCount ?? 0} outbox event(s) published.`,
+        `Check complete: ${res.expiredCount ?? 0} expired hold(s) cleared, ${res.publishedOutboxCount ?? 0} notification(s) sent.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Background sweep failed');
+      setError(err instanceof Error ? err.message : 'Background check failed');
     }
   }
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-stone-950">
-          Admin Event Dashboard
+        <h1 className="text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">
+          Admin Dashboard
         </h1>
         <p className="mt-1 text-sm text-stone-600">
-          Manage events, ticket inventory, QR gate validation, and financial sweeps.
+          Add events, adjust seats, scan guest passes at the door, and run quick checks.
         </p>
+      </div>
+
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <div className="flex items-center gap-3.5 rounded-2xl border border-stone-200 bg-white p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#ECF5F2] text-[#0E5A47]">
+            <CalendarRange className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-stone-500">Live Events</p>
+            <p className="font-mono text-xl font-bold tabular-nums text-stone-950">
+              {events.length}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3.5 rounded-2xl border border-stone-200 bg-white p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#ECF5F2] text-[#0E5A47]">
+            <Armchair className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-stone-500">Open Seats</p>
+            <p className="font-mono text-xl font-bold tabular-nums text-stone-950">
+              {totalOpenSeats}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3.5 rounded-2xl border border-stone-200 bg-white p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-100 text-stone-700">
+            <QrCode className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-stone-500">Gate Check-in</p>
+            <p className="text-sm font-semibold text-stone-950">Scanner ready below</p>
+          </div>
+        </div>
       </div>
 
       {notice && (
         <div
           role="status"
-          className="mb-4 rounded-lg border border-emerald-200 bg-white px-4 py-3 text-sm text-stone-900"
+          className="mb-4 rounded-xl border border-emerald-200 bg-[#ECF5F2] px-4 py-3 text-sm font-medium text-[#0E5A47]"
         >
           {notice}
         </div>
@@ -235,7 +279,7 @@ export function AdminPage({
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {error}
         </div>
@@ -243,11 +287,18 @@ export function AdminPage({
 
       <section
         aria-labelledby="create-event-heading"
-        className="mb-8 rounded-xl border border-stone-200 bg-white p-5"
+        className="mb-8 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
       >
-        <h2 id="create-event-heading" className="text-base font-semibold text-stone-950">
-          Create New Event
-        </h2>
+        <div className="flex items-center gap-2">
+          <CalendarPlus className="h-5 w-5 text-[#0E5A47]" />
+          <h2 id="create-event-heading" className="text-base font-bold text-stone-950">
+            Add a New Event
+          </h2>
+        </div>
+        <p className="mt-1 text-xs text-stone-500">
+          Fill out the details below to publish tickets immediately.
+        </p>
+
         <form onSubmit={handleCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label htmlFor="ev-code" className="block text-xs font-medium text-stone-700">
@@ -257,6 +308,7 @@ export function AdminPage({
               id="ev-code"
               type="text"
               required
+              placeholder="SUMMER-26"
               value={code}
               onChange={(e) => setCode(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 font-mono text-sm"
@@ -270,6 +322,7 @@ export function AdminPage({
               id="ev-name"
               type="text"
               required
+              placeholder="Acoustic Night"
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
@@ -283,6 +336,7 @@ export function AdminPage({
               id="ev-venue"
               type="text"
               required
+              placeholder="Mumbai Opera House"
               value={venue}
               onChange={(e) => setVenue(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
@@ -296,6 +350,7 @@ export function AdminPage({
               id="ev-category"
               type="text"
               required
+              placeholder="Music, Technology, Workshop"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
@@ -348,7 +403,6 @@ export function AdminPage({
               type="submit"
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A4637]"
             >
-              <Plus className="h-4 w-4" />
               Create event
             </button>
           </div>
@@ -356,83 +410,93 @@ export function AdminPage({
       </section>
 
       <section aria-labelledby="manage-events-heading" className="space-y-3">
-        <h2 id="manage-events-heading" className="text-base font-semibold text-stone-950">
-          Managed Events
+        <h2 id="manage-events-heading" className="text-base font-bold text-stone-950">
+          Your Events
         </h2>
         {loading ? (
           <p className="text-sm text-stone-600">Loading events...</p>
         ) : (
-          events.map((ev) => (
-            <article
-              key={ev.id}
-              className="flex flex-col gap-4 rounded-xl border border-stone-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between"
-            >
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-semibold text-stone-950">{ev.name}</h3>
-                  <span className="rounded border border-stone-200 bg-stone-50 px-2 py-0.5 font-mono text-xs text-stone-600">
-                    {ev.code}
-                  </span>
+          events.map((ev) => {
+            const cover = getEventCover(ev.category);
+            return (
+              <article
+                key={ev.id}
+                className="flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between"
+              >
+                <div className="flex items-center gap-3.5">
+                  <img
+                    src={cover.src}
+                    alt={cover.alt}
+                    className="h-14 w-20 shrink-0 rounded-xl border border-stone-200 object-cover"
+                  />
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-semibold text-stone-950">{ev.name}</h3>
+                      <span className="rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                        {ev.category}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-stone-600 sm:text-sm">
+                      {ev.venue} &middot; {formatFriendlyDate(ev.startsAt)} &middot;{' '}
+                      <span className="font-mono font-semibold text-stone-900">
+                        {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
+                      </span>{' '}
+                      &middot;{' '}
+                      <span className="font-mono font-semibold text-[#0E5A47]">
+                        {ev.seatsAvailable} seats open
+                      </span>
+                    </p>
+                  </div>
                 </div>
-                <p className="mt-1 text-sm text-stone-600">
-                  {ev.venue} &middot;{' '}
-                  <span className="font-mono">
-                    {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
-                  </span>{' '}
-                  &middot;{' '}
-                  <span className="font-mono font-semibold text-stone-950">
-                    {ev.seatsAvailable} seats available
-                  </span>
-                </p>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <label htmlFor={`add-seats-${ev.id}`} className="sr-only">
-                  Add seats for {ev.code}
-                </label>
-                <input
-                  id={`add-seats-${ev.id}`}
-                  type="number"
-                  min={1}
-                  value={seatAdditions[ev.id] ?? '10'}
-                  onChange={(e) =>
-                    setSeatAdditions((prev) => ({
-                      ...prev,
-                      [ev.id]: e.target.value,
-                    }))
-                  }
-                  className="w-20 rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleAddSeats(ev.id)}
-                  className="rounded-lg border border-stone-900 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-stone-100"
-                >
-                  Add seats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditing(ev);
-                    setEditName(ev.name);
-                    setEditVenue(ev.venue);
-                    setEditPriceMajor(String(ev.priceMinor / 100));
-                  }}
-                  className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(ev.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
-              </div>
-            </article>
-          ))
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor={`add-seats-${ev.id}`} className="sr-only">
+                    Add seats for {ev.code}
+                  </label>
+                  <input
+                    id={`add-seats-${ev.id}`}
+                    type="number"
+                    min={1}
+                    value={seatAdditions[ev.id] ?? '10'}
+                    onChange={(e) =>
+                      setSeatAdditions((prev) => ({
+                        ...prev,
+                        [ev.id]: e.target.value,
+                      }))
+                    }
+                    className="w-20 rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddSeats(ev.id)}
+                    className="rounded-lg border border-stone-900 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-stone-100"
+                  >
+                    Add seats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(ev);
+                      setEditName(ev.name);
+                      setEditVenue(ev.venue);
+                      setEditPriceMajor(String(ev.priceMinor / 100));
+                    }}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(ev.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </button>
+                </div>
+              </article>
+            );
+          })
         )}
       </section>
 
@@ -442,14 +506,17 @@ export function AdminPage({
           className="mt-8 grid gap-6 lg:grid-cols-2"
         >
           {onVerifyTicket && (
-            <div className="rounded-xl border border-stone-200 bg-white p-5">
+            <div className="rounded-2xl border border-stone-200 bg-white p-5">
               <h2
                 id="ops-heading"
-                className="flex items-center gap-2 text-base font-semibold text-stone-950"
+                className="flex items-center gap-2 text-base font-bold text-stone-950"
               >
                 <QrCode className="h-4 w-4 text-[#0E5A47]" />
-                QR Ticket Gate Scanner
+                Door Ticket Scanner
               </h2>
+              <p className="mt-1 text-xs text-stone-500">
+                Paste a guest pass token to check them in at the entrance.
+              </p>
               <form onSubmit={handleVerifyQr} className="mt-3 space-y-3">
                 <div>
                   <label
@@ -462,7 +529,7 @@ export function AdminPage({
                     id="qr-token-input"
                     type="text"
                     required
-                    placeholder="Paste signed QR payload token"
+                    placeholder="Paste pass token here"
                     value={qrInput}
                     onChange={(e) => setQrInput(e.target.value)}
                     className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"
@@ -477,24 +544,24 @@ export function AdminPage({
               </form>
               {verifiedTicket && (
                 <div className="mt-3 rounded-lg border border-emerald-200 bg-[#ECF5F2] p-3 text-xs text-stone-900">
-                  Ticket{' '}
+                  Checked in:{' '}
                   <span className="font-mono font-bold">
                     {verifiedTicket.uniqueTicketCode}
                   </span>{' '}
-                  redeemed ({verifiedTicket.ticketStatus}).
+                  ({verifiedTicket.ticketStatus}).
                 </div>
               )}
             </div>
           )}
 
           {(onReconcilePayments || onRunBackgroundJobs) && (
-            <div className="rounded-xl border border-stone-200 bg-white p-5">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-stone-950">
+            <div className="rounded-2xl border border-stone-200 bg-white p-5">
+              <h2 className="flex items-center gap-2 text-base font-bold text-stone-950">
                 <RefreshCw className="h-4 w-4 text-[#0E5A47]" />
-                Platform Operations
+                Quick System Checks
               </h2>
               <p className="mt-1 text-sm text-stone-600">
-                Trigger payment/refund reconciliation or reservation/outbox sweeps on demand.
+                Clear expired seat holds or sync pending payments anytime.
               </p>
               <div className="mt-4 flex flex-wrap gap-3">
                 {onReconcilePayments && (
@@ -525,7 +592,7 @@ export function AdminPage({
         open={editing !== null}
         onClose={() => setEditing(null)}
         titleId="edit-event-title"
-        title={editing ? `Edit ${editing.code}` : 'Edit event'}
+        title={editing ? `Edit ${editing.name}` : 'Edit event'}
       >
         {editing && (
           <form onSubmit={handleSaveEdit} className="space-y-4">

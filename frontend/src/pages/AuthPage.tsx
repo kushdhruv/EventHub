@@ -1,4 +1,4 @@
-import { ArrowRight, Lock, ShieldCheck, TicketCheck } from 'lucide-react';
+import { ArrowRight, QrCode, RotateCcw, Sparkles } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
 interface AuthPageProps {
@@ -9,6 +9,24 @@ interface AuthPageProps {
     password: string;
   }) => Promise<void>;
 }
+
+const HIGHLIGHTS = [
+  {
+    icon: Sparkles,
+    title: 'Book in seconds',
+    detail: 'See live open seats and grab yours immediately or hold for 15 minutes.',
+  },
+  {
+    icon: QrCode,
+    title: 'Instant phone pass',
+    detail: 'Get your scannable QR ticket right away—no printing needed.',
+  },
+  {
+    icon: RotateCcw,
+    title: 'Easy changes',
+    detail: 'Cancel or request a refund anytime before the event starts.',
+  },
+];
 
 export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -36,46 +54,66 @@ export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-5xl items-center px-4 py-8 sm:px-6">
+    <main className="mx-auto flex min-h-screen max-w-6xl items-center px-4 py-8 sm:px-6">
       <div className="grid w-full gap-8 lg:grid-cols-12 lg:items-center">
-        <section className="space-y-6 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 rounded-md border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-700">
-            <span className="h-2 w-2 rounded-full bg-[#0E5A47]" />
-            Box Office &amp; Ticket Commerce
-          </div>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-stone-950 sm:text-4xl">
-              EventHub
-            </h1>
-            <p className="mt-2 text-base leading-relaxed text-stone-600">
-              Event Commerce &amp; Ticket Booking Platform
-            </p>
+        <section className="space-y-5 lg:col-span-7">
+          <div className="relative overflow-hidden rounded-2xl border border-stone-200 bg-stone-900">
+            <img
+              src="/images/hero-events.jpg"
+              alt="Guests enjoying a live event in an evening concert pavilion"
+              className="h-60 w-full object-cover sm:h-72"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/35 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 p-5 sm:p-7">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Live Tickets &amp; QR Entry
+              </span>
+              <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                EventHub
+              </h1>
+              <p className="mt-1 text-sm text-stone-200 sm:text-base">
+                Event Commerce &amp; Ticket Booking Platform
+              </p>
+            </div>
           </div>
 
-          <ul className="space-y-3 border-t border-stone-200 pt-5 text-sm text-stone-600">
-            <li className="flex items-start gap-3">
-              <TicketCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0E5A47]" />
-              <span>
-                Atomic seat inventory with 15-minute reservation holds and instant QR pass issuance.
-              </span>
-            </li>
-            <li className="flex items-start gap-3">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0E5A47]" />
-              <span>
-                Idempotent bookings, historical price preservation, and self-service partial or full refunds.
-              </span>
-            </li>
-            <li className="flex items-start gap-3">
-              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#0E5A47]" />
-              <span>
-                Argon2id credentials, signed Bearer JWTs, and database-enforced access control.
-              </span>
-            </li>
-          </ul>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {HIGHLIGHTS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.title}
+                  className="rounded-xl border border-stone-200 bg-white p-4"
+                >
+                  <div className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#ECF5F2] text-[#0E5A47]">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <h2 className="mt-2.5 text-sm font-semibold text-stone-950">
+                    {item.title}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                    {item.detail}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
         </section>
 
-        <section className="lg:col-span-6">
-          <div className="rounded-xl border border-stone-200 bg-white p-6 sm:p-8">
+        <section className="lg:col-span-5">
+          <div className="rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
+            <div className="mb-5">
+              <h2 className="text-xl font-bold tracking-tight text-stone-950">
+                {mode === 'login' ? 'Welcome back' : 'Join EventHub'}
+              </h2>
+              <p className="mt-1 text-sm text-stone-600">
+                {mode === 'login'
+                  ? 'Sign in to view events and access your tickets.'
+                  : 'Create an account to book upcoming shows in seconds.'}
+              </p>
+            </div>
+
             <div
               role="tablist"
               aria-label="Authentication mode"
@@ -175,7 +213,7 @@ export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
                   id="auth-password"
                   type="password"
                   required
-                  minLength={mode === 'register' ? 8 : 1}
+                  minLength={8}
                   placeholder="Minimum 8 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -186,14 +224,16 @@ export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#0E5A47] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0E5A47] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {submitting
-                  ? 'Please wait...'
-                  : mode === 'login'
-                    ? 'Sign in'
-                    : 'Create account'}
-                {!submitting && <ArrowRight className="h-4 w-4" />}
+                <span>
+                  {submitting
+                    ? 'Please wait...'
+                    : mode === 'login'
+                      ? 'Sign in'
+                      : 'Create account'}
+                </span>
+                <ArrowRight className="h-4 w-4" />
               </button>
             </form>
           </div>

@@ -1,6 +1,7 @@
 import { Check, Copy, QrCode } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
+import { formatFriendlyDate } from '../lib/event-media';
 import type { TicketDto } from '../lib/types';
 
 interface QrPassCardProps {
@@ -22,7 +23,7 @@ export function QrPassCard({ ticket }: QrPassCardProps) {
     QRCode.toString(ticket.qrPayloadToken, {
       type: 'svg',
       margin: 1,
-      width: 112,
+      width: 120,
       color: { dark: '#141413', light: '#FFFFFF' },
     })
       .then((svg) => {
@@ -48,8 +49,8 @@ export function QrPassCard({ ticket }: QrPassCardProps) {
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-stone-200 bg-stone-50/70 p-3.5 sm:flex-row sm:items-center">
-      <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-md border border-stone-200 bg-white p-1.5">
+    <div className="flex flex-col gap-4 rounded-xl border border-stone-200 bg-stone-50/70 p-4 sm:flex-row sm:items-center">
+      <div className="flex h-32 w-32 shrink-0 items-center justify-center self-center rounded-xl border border-stone-200 bg-white p-2 sm:self-auto">
         {svgMarkup ? (
           <div
             aria-label={`QR code for ${ticket.uniqueTicketCode}`}
@@ -57,46 +58,59 @@ export function QrPassCard({ ticket }: QrPassCardProps) {
             dangerouslySetInnerHTML={{ __html: svgMarkup }}
           />
         ) : (
-          <QrCode className="h-10 w-10 text-stone-400" />
+          <QrCode className="h-12 w-12 text-stone-400" />
         )}
       </div>
 
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-xs font-semibold text-stone-950">
+          <span className="font-mono text-sm font-bold text-stone-950">
             #{ticket.ticketNumber} · {ticket.uniqueTicketCode}
           </span>
           <span
-            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${TICKET_STATUS_STYLE[ticket.ticketStatus]}`}
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${TICKET_STATUS_STYLE[ticket.ticketStatus]}`}
           >
             {ticket.ticketStatus}
           </span>
         </div>
 
-        <p className="mt-2 break-all rounded border border-stone-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-stone-600">
-          QR Token: {ticket.qrPayloadToken}
+        <p className="mt-1.5 text-sm text-stone-700">
+          {ticket.ticketStatus === 'ISSUED'
+            ? 'Show this QR code at the venue gate for quick check-in.'
+            : ticket.ticketStatus === 'USED'
+              ? 'This ticket has already been scanned at the gate.'
+              : 'This ticket is no longer active.'}
         </p>
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-stone-500">
-            Issued {new Date(ticket.issuedAt).toLocaleString()}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/80 pt-2.5">
+          <span className="text-xs text-stone-500">
+            Issued {formatFriendlyDate(ticket.issuedAt)}
           </span>
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 rounded border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
           >
             {copied ? (
               <>
-                <Check className="h-3 w-3 text-[#0E5A47]" /> Copied
+                <Check className="h-3.5 w-3.5 text-[#0E5A47]" /> Pass copied
               </>
             ) : (
               <>
-                <Copy className="h-3 w-3" /> Copy token
+                <Copy className="h-3.5 w-3.5" /> Copy pass code
               </>
             )}
           </button>
         </div>
+
+        <details className="mt-2">
+          <summary className="cursor-pointer text-[11px] font-medium text-stone-500 hover:text-stone-700">
+            View gate token string
+          </summary>
+          <p className="mt-1 break-all rounded border border-stone-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-stone-600">
+            {ticket.qrPayloadToken}
+          </p>
+        </details>
       </div>
     </div>
   );

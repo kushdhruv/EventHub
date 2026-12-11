@@ -1,6 +1,20 @@
-import { Calendar, MapPin, Search, SlidersHorizontal, Ticket } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  Laptop,
+  MapPin,
+  Minus,
+  Music,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Ticket,
+  Wrench,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Dialog } from '../components/ui/Dialog';
+import { getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import {
   getCachedValue,
@@ -29,14 +43,21 @@ interface EventsPageProps {
   ) => Promise<Pick<BookingDto, 'id' | 'status'>>;
 }
 
+const QUICK_CATEGORIES = [
+  { label: 'All Events', value: '', icon: Sparkles },
+  { label: 'Technology', value: 'Technology', icon: Laptop },
+  { label: 'Music', value: 'Music', icon: Music },
+  { label: 'Workshop', value: 'Workshop', icon: Wrench },
+];
+
 function formatDateBadge(iso: string) {
   const date = new Date(iso);
   return {
     month: date.toLocaleString('en-US', { month: 'short' }).toUpperCase(),
     day: String(date.getDate()).padStart(2, '0'),
-    time: date.toLocaleString([], {
+    time: date.toLocaleString('en-IN', {
       weekday: 'short',
-      hour: '2-digit',
+      hour: 'numeric',
       minute: '2-digit',
     }),
   };
@@ -48,6 +69,7 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
   const [venue, setVenue] = useState('');
   const [maxPriceMajor, setMaxPriceMajor] = useState('');
   const [sortBy, setSortBy] = useState<'startsAt' | 'priceMinor' | 'name'>('startsAt');
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [page, setPage] = useState(1);
 
   const debouncedQ = useDebouncedValue(q, 200);
@@ -158,7 +180,6 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
     }
 
     const previousEvents = events;
-    // Optimistic inventory update for instant perceived feedback
     setEvents((prev) =>
       prev.map((ev) =>
         ev.id === selectedEvent.id
@@ -196,21 +217,27 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
     await submitBooking('INSTANT');
   }
 
+  function adjustTickets(delta: number) {
+    if (!selectedEvent) return;
+    const next = Math.min(selectedEvent.seatsAvailable, Math.max(1, ticketCount + delta));
+    setTicketInput(String(next));
+  }
+
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-stone-950">
-            Upcoming Events
+          <h1 className="text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">
+            Explore Events
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Live box-office availability with atomic seat allocation and instant QR passes.
+            Pick an event, see open seats right away, and get your QR pass on your phone.
           </p>
         </div>
         {revalidating && !initialLoading && (
-          <span className="inline-flex items-center gap-2 font-mono text-xs text-stone-500">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0E5A47]" />
-            Syncing availability
+          <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-[#0E5A47]" />
+            Updating seats
           </span>
         )}
       </div>
@@ -218,7 +245,7 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
       {notice && (
         <div
           role="status"
-          className="mb-4 rounded-lg border border-emerald-200 bg-white px-4 py-3 text-sm text-stone-900"
+          className="mb-5 rounded-xl border border-emerald-200 bg-[#ECF5F2] px-4 py-3 text-sm font-medium text-[#0E5A47]"
         >
           {notice}
         </div>
@@ -227,207 +254,268 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {error}
         </div>
       )}
 
-      <section
-        aria-label="Search and filter events"
-        className="relative mb-6 overflow-hidden rounded-xl border border-stone-200 bg-white p-4"
-      >
-        {revalidating && (
-          <div className="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-stone-100">
-            <div className="animate-subtle-progress h-full w-1/3 bg-[#0E5A47]" />
-          </div>
-        )}
-        <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-stone-500">
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          Filter &amp; Sort
+      <section aria-label="Search and filter events" className="mb-6 space-y-3">
+        <div className="flex flex-wrap gap-2">
+          {QUICK_CATEGORIES.map((cat) => {
+            const Icon = cat.icon;
+            const active = category.toLowerCase() === cat.value.toLowerCase();
+            return (
+              <button
+                key={cat.label}
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  setCategory(cat.value);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
+                  active
+                    ? 'border-[#0E5A47] bg-[#0E5A47] text-white'
+                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {cat.label}
+              </button>
+            );
+          })}
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div>
-            <label htmlFor="filter-q" className="block text-xs font-medium text-stone-700">
-              Search
-            </label>
-            <div className="relative mt-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-400" />
+
+        <div className="relative overflow-hidden rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
+          {revalidating && (
+            <div className="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-stone-100">
+              <div className="animate-subtle-progress h-full w-1/3 bg-[#0E5A47]" />
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <label htmlFor="filter-q" className="sr-only">
+                Search events
+              </label>
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400" />
               <input
                 id="filter-q"
                 type="search"
-                placeholder="Name, venue, code"
+                placeholder="Search by event name or city..."
                 value={q}
                 onChange={(e) => {
                   setPage(1);
                   setQ(e.target.value);
                 }}
-                className="block w-full rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-3 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
+                className="block w-full rounded-xl border border-stone-200 bg-stone-50/60 py-2 pl-9 pr-3 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
               />
             </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="filter-sort" className="sr-only">
+                Sort by
+              </label>
+              <select
+                id="filter-sort"
+                value={sortBy}
+                onChange={(e) =>
+                  setSortBy(e.target.value as 'startsAt' | 'priceMinor' | 'name')
+                }
+                className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
+              >
+                <option value="startsAt">Soonest first</option>
+                <option value="priceMinor">Lowest price</option>
+                <option value="name">Name (A–Z)</option>
+              </select>
+
+              <button
+                type="button"
+                aria-expanded={showMoreFilters}
+                onClick={() => setShowMoreFilters((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-sm font-medium transition ${
+                  showMoreFilters || venue || maxPriceMajor
+                    ? 'border-[#0E5A47] bg-[#ECF5F2] text-[#0E5A47]'
+                    : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                Filters
+              </button>
+            </div>
           </div>
-          <div>
-            <label
-              htmlFor="filter-category"
-              className="block text-xs font-medium text-stone-700"
-            >
-              Category
-            </label>
-            <input
-              id="filter-category"
-              type="text"
-              placeholder="e.g. Technology"
-              value={category}
-              onChange={(e) => {
-                setPage(1);
-                setCategory(e.target.value);
-              }}
-              className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-            />
-          </div>
-          <div>
-            <label htmlFor="filter-venue" className="block text-xs font-medium text-stone-700">
-              Venue
-            </label>
-            <input
-              id="filter-venue"
-              type="text"
-              placeholder="e.g. Bengaluru"
-              value={venue}
-              onChange={(e) => {
-                setPage(1);
-                setVenue(e.target.value);
-              }}
-              className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="filter-max-price"
-              className="block text-xs font-medium text-stone-700"
-            >
-              Max price (INR)
-            </label>
-            <input
-              id="filter-max-price"
-              type="number"
-              min="0"
-              placeholder="Any"
-              value={maxPriceMajor}
-              onChange={(e) => {
-                setPage(1);
-                setMaxPriceMajor(e.target.value);
-              }}
-              className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-            />
-          </div>
-          <div>
-            <label htmlFor="filter-sort" className="block text-xs font-medium text-stone-700">
-              Sort by
-            </label>
-            <select
-              id="filter-sort"
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(e.target.value as 'startsAt' | 'priceMinor' | 'name')
-              }
-              className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-            >
-              <option value="startsAt">Earliest date</option>
-              <option value="priceMinor">Lowest price</option>
-              <option value="name">Name (A–Z)</option>
-            </select>
-          </div>
+
+          {showMoreFilters && (
+            <div className="mt-3 grid gap-3 border-t border-stone-100 pt-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="filter-category"
+                  className="block text-xs font-medium text-stone-700"
+                >
+                  Category
+                </label>
+                <input
+                  id="filter-category"
+                  type="text"
+                  placeholder="e.g. Technology"
+                  value={category}
+                  onChange={(e) => {
+                    setPage(1);
+                    setCategory(e.target.value);
+                  }}
+                  className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="filter-venue" className="block text-xs font-medium text-stone-700">
+                  City or venue
+                </label>
+                <input
+                  id="filter-venue"
+                  type="text"
+                  placeholder="e.g. Bengaluru"
+                  value={venue}
+                  onChange={(e) => {
+                    setPage(1);
+                    setVenue(e.target.value);
+                  }}
+                  className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="filter-max-price"
+                  className="block text-xs font-medium text-stone-700"
+                >
+                  Max price (INR)
+                </label>
+                <input
+                  id="filter-max-price"
+                  type="number"
+                  min="0"
+                  placeholder="Any budget"
+                  value={maxPriceMajor}
+                  onChange={(e) => {
+                    setPage(1);
+                    setMaxPriceMajor(e.target.value);
+                  }}
+                  className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-950 placeholder:text-stone-400 focus:border-[#0E5A47] focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
       {initialLoading ? (
-        <div className="space-y-3" aria-label="Loading events">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label="Loading events">
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-28 animate-pulse rounded-xl border border-stone-200 bg-white p-5"
+              className="h-80 animate-pulse rounded-2xl border border-stone-200 bg-white"
             />
           ))}
         </div>
       ) : events.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-stone-300 bg-white p-10 text-center">
-          <Calendar className="mx-auto h-8 w-8 text-stone-400" />
-          <p className="mt-2 text-sm font-medium text-stone-800">
-            No upcoming events match your criteria.
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-stone-100 text-stone-500">
+            <Calendar className="h-6 w-6" />
+          </div>
+          <p className="mt-3 text-base font-semibold text-stone-900">
+            No events match that search
           </p>
-          <p className="mt-1 text-xs text-stone-500">
-            Try clearing a venue, category, or price filter.
+          <p className="mt-1 text-sm text-stone-500">
+            Try picking All Events or clearing your search box.
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {events.map((ev) => {
             const badge = formatDateBadge(ev.startsAt);
+            const cover = getEventCover(ev.category);
             const lowStock = ev.seatsAvailable > 0 && ev.seatsAvailable <= 10;
+            const soldOut = ev.seatsAvailable <= 0;
+
             return (
               <article
                 key={ev.id}
-                className="flex flex-col justify-between gap-4 rounded-xl border border-stone-200 bg-white p-4 transition hover:border-stone-300 sm:flex-row sm:items-center sm:p-5"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white transition hover:border-stone-300"
               >
-                <div className="flex items-start gap-4">
-                  <div className="flex w-14 shrink-0 flex-col items-center rounded-lg border border-stone-200 bg-stone-50 py-2 text-center">
-                    <span className="font-mono text-[10px] font-semibold tracking-wider text-stone-500">
+                <div className="relative aspect-[16/9] overflow-hidden bg-stone-100">
+                  <img
+                    src={cover.src}
+                    alt={cover.alt}
+                    className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-stone-950/55 via-transparent to-stone-950/20" />
+                  <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-stone-900 backdrop-blur-sm">
+                    {ev.category}
+                  </span>
+                  <div className="absolute right-3 top-3 flex w-12 flex-col items-center rounded-xl bg-white/95 py-1.5 text-center backdrop-blur-sm">
+                    <span className="font-mono text-[10px] font-bold tracking-wider text-[#0E5A47]">
                       {badge.month}
                     </span>
-                    <span className="font-mono text-xl font-bold tabular-nums text-stone-950">
+                    <span className="font-mono text-base font-bold leading-tight tabular-nums text-stone-950">
                       {badge.day}
                     </span>
                   </div>
-
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded border border-stone-200 bg-stone-50 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                        {ev.category}
-                      </span>
-                      <span className="font-mono text-xs text-stone-500">{ev.code}</span>
-                    </div>
-                    <h2 className="mt-1.5 text-base font-semibold tracking-tight text-stone-950 sm:text-lg">
-                      {ev.name}
-                    </h2>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-600">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-stone-400" />
-                        {ev.venue}
-                      </span>
-                      <span>{badge.time}</span>
-                    </div>
-                  </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-5 border-t border-stone-100 pt-3 sm:border-t-0 sm:pt-0">
-                  <div className="sm:text-right">
-                    <p className="font-mono text-base font-bold tabular-nums text-stone-950">
-                      {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
-                    </p>
-                    <p
-                      className={`mt-0.5 text-xs font-medium tabular-nums ${
-                        ev.seatsAvailable === 0
-                          ? 'text-red-700'
-                          : lowStock
-                            ? 'text-amber-700'
-                            : 'text-stone-600'
-                      }`}
-                    >
-                      {ev.seatsAvailable > 0
-                        ? `${ev.seatsAvailable} seats left`
-                        : 'Sold out'}
-                    </p>
+                <div className="flex flex-1 flex-col justify-between p-5">
+                  <div>
+                    <h2 className="text-lg font-bold tracking-tight text-stone-950">
+                      {ev.name}
+                    </h2>
+
+                    <div className="mt-2.5 space-y-1.5 text-sm text-stone-600">
+                      <p className="flex items-center gap-1.5">
+                        <MapPin className="h-4 w-4 shrink-0 text-stone-400" />
+                        <span className="truncate">{ev.venue}</span>
+                      </p>
+                      <p className="flex items-center gap-1.5">
+                        <Clock className="h-4 w-4 shrink-0 text-stone-400" />
+                        <span>{badge.time}</span>
+                      </p>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={ev.seatsAvailable <= 0}
-                    onClick={() => openBookingDialog(ev)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500"
-                  >
-                    <Ticket className="h-4 w-4" />
-                    Book tickets
-                  </button>
+
+                  <div className="mt-5 flex items-center justify-between gap-3 border-t border-stone-100 pt-4">
+                    <div>
+                      <p className="font-mono text-lg font-bold tabular-nums text-stone-950">
+                        {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
+                      </p>
+                      <p
+                        className={`mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium tabular-nums ${
+                          soldOut
+                            ? 'text-red-700'
+                            : lowStock
+                              ? 'text-amber-700'
+                              : 'text-[#0E5A47]'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            soldOut
+                              ? 'bg-red-600'
+                              : lowStock
+                                ? 'bg-amber-500'
+                                : 'bg-[#0E5A47]'
+                          }`}
+                        />
+                        {soldOut ? 'Sold out' : `${ev.seatsAvailable} seats left`}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={soldOut}
+                      onClick={() => openBookingDialog(ev)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0E5A47] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
+                    >
+                      <Ticket className="h-4 w-4" />
+                      Book tickets
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -436,7 +524,7 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
       )}
 
       {totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-7 flex items-center justify-center gap-3">
           <button
             type="button"
             disabled={page <= 1}
@@ -463,15 +551,23 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
         open={selectedEvent !== null}
         onClose={() => setSelectedEvent(null)}
         titleId="book-dialog-title"
-        title={selectedEvent ? `Book ${selectedEvent.name}` : 'Book tickets'}
+        title={selectedEvent ? selectedEvent.name : 'Book tickets'}
         subtitle={
           selectedEvent
-            ? `${selectedEvent.venue} · ${selectedEvent.seatsAvailable} seats available`
+            ? `${selectedEvent.venue} · ${selectedEvent.seatsAvailable} seats open`
             : undefined
         }
       >
         {selectedEvent && (
           <>
+            <div className="mb-4 overflow-hidden rounded-xl border border-stone-200">
+              <img
+                src={getEventCover(selectedEvent.category).src}
+                alt={getEventCover(selectedEvent.category).alt}
+                className="h-28 w-full object-cover"
+              />
+            </div>
+
             {bookingError && (
               <div
                 role="alert"
@@ -489,21 +585,39 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                 >
                   Number of tickets
                 </label>
-                <input
-                  id="booking-tickets-input"
-                  type="number"
-                  min={1}
-                  max={selectedEvent.seatsAvailable}
-                  required
-                  value={ticketInput}
-                  onChange={(e) => setTicketInput(e.target.value)}
-                  className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm tabular-nums focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-                />
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease tickets"
+                    onClick={() => adjustTickets(-1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <input
+                    id="booking-tickets-input"
+                    type="number"
+                    min={1}
+                    max={selectedEvent.seatsAvailable}
+                    required
+                    value={ticketInput}
+                    onChange={(e) => setTicketInput(e.target.value)}
+                    className="block h-10 w-full rounded-lg border border-stone-300 px-3 text-center font-mono text-base font-semibold tabular-nums focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase tickets"
+                    onClick={() => adjustTickets(1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 text-sm">
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-sm">
                 <div className="flex justify-between text-stone-600">
-                  <span>Unit price</span>
+                  <span>Price per ticket</span>
                   <span className="font-mono tabular-nums">
                     {formatMinorMoney(
                       selectedEvent.priceMinor,
@@ -512,8 +626,8 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                   </span>
                 </div>
                 <div className="mt-2 flex justify-between border-t border-stone-200 pt-2">
-                  <span className="font-medium text-stone-800">Total price</span>
-                  <span className="font-mono font-bold tabular-nums text-stone-950">
+                  <span className="font-semibold text-stone-900">Total to pay</span>
+                  <span className="font-mono text-base font-bold tabular-nums text-stone-950">
                     {formatMinorMoney(
                       selectedEvent.priceMinor * ticketCount,
                       selectedEvent.currencyCode,

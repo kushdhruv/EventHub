@@ -1,8 +1,9 @@
-import { CreditCard, QrCode, RotateCcw, Ticket, XCircle } from 'lucide-react';
+import { Calendar, CreditCard, MapPin, QrCode, RotateCcw, Ticket, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { CountdownBadge } from '../components/CountdownBadge';
 import { QrPassCard } from '../components/QrPassCard';
 import { Dialog } from '../components/ui/Dialog';
+import { formatFriendlyDate, getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import {
   getCachedValue,
@@ -39,6 +40,14 @@ const STATUS_BADGE: Record<BookingDto['status'], string> = {
   PENDING_PAYMENT: 'border-sky-200 bg-sky-50 text-sky-800',
   CANCELLED: 'border-stone-200 bg-stone-100 text-stone-600',
   EXPIRED: 'border-red-200 bg-red-50 text-red-700',
+};
+
+const STATUS_HELPER: Record<BookingDto['status'], string> = {
+  CONFIRMED: 'Ready for entry',
+  RESERVED: 'Seat held · pay before timer expires',
+  PENDING_PAYMENT: 'Waiting for payment confirmation',
+  CANCELLED: 'Cancelled · seats released',
+  EXPIRED: 'Hold timed out',
 };
 
 export function BookingsPage({
@@ -93,7 +102,6 @@ export function BookingsPage({
     const targetId = cancelTarget.id;
     const previous = bookings;
 
-    // Optimistic state update
     setBookings((prev) =>
       prev.map((b) => (b.id === targetId ? { ...b, status: 'CANCELLED' } : b)),
     );
@@ -105,7 +113,7 @@ export function BookingsPage({
       await onCancelBooking(targetId);
       invalidateCachePrefix('events:');
       invalidateCachePrefix('bookings:');
-      setNotice('Booking cancelled and inventory released.');
+      setNotice('Booking cancelled and seats returned.');
       void load();
     } catch (err) {
       setBookings(previous);
@@ -134,8 +142,8 @@ export function BookingsPage({
     try {
       const res = await onInitiatePayment(bk.id, crypto.randomUUID());
       setNotice(
-        `Payment initiated (${res.payment.paymentStatus})${
-          res.checkoutUrl ? ` — Checkout: ${res.checkoutUrl}` : ''
+        `Payment started (${res.payment.paymentStatus})${
+          res.checkoutUrl ? ` — Checkout link: ${res.checkoutUrl}` : ''
         }`,
       );
       invalidateCachePrefix('bookings:');
@@ -163,10 +171,10 @@ export function BookingsPage({
         crypto.randomUUID(),
       );
       setNotice(
-        `Refund requested: ${formatMinorMoney(
+        `Refund requested for ${formatMinorMoney(
           refund.amountMinor,
           refund.currencyCode,
-        )} (${refund.refundStatus})`,
+        )} (${refund.refundStatus}).`,
       );
       setRefundTarget(null);
       setRefundAmountMajor('');
@@ -180,11 +188,11 @@ export function BookingsPage({
     <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-stone-950">
+          <h1 className="text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">
             My Bookings
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Reservations, payment holds, QR admission passes, and historical pricing.
+            Your upcoming passes, seat holds, and booking receipts.
           </p>
         </div>
         {revalidating && !initialLoading && (
@@ -195,7 +203,7 @@ export function BookingsPage({
       {notice && (
         <div
           role="status"
-          className="mb-4 rounded-lg border border-emerald-200 bg-white px-4 py-3 text-sm text-stone-900"
+          className="mb-4 rounded-xl border border-emerald-200 bg-[#ECF5F2] px-4 py-3 text-sm font-medium text-[#0E5A47]"
         >
           {notice}
         </div>
@@ -204,7 +212,7 @@ export function BookingsPage({
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {error}
         </div>
@@ -215,20 +223,26 @@ export function BookingsPage({
           {[1, 2].map((i) => (
             <div
               key={i}
-              className="h-32 animate-pulse rounded-xl border border-stone-200 bg-white"
+              className="h-32 animate-pulse rounded-2xl border border-stone-200 bg-white"
             />
           ))}
         </div>
       ) : bookings.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-stone-300 bg-white p-10 text-center">
-          <Ticket className="mx-auto h-8 w-8 text-stone-400" />
-          <p className="mt-2 text-sm font-medium text-stone-800">
-            You have not booked any events yet.
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-12 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-stone-100 text-stone-500">
+            <Ticket className="h-6 w-6" />
+          </div>
+          <p className="mt-3 text-base font-semibold text-stone-900">
+            No bookings yet
+          </p>
+          <p className="mt-1 text-sm text-stone-500">
+            Head to Events to grab tickets for an upcoming show.
           </p>
         </div>
       ) : (
         <ul className="space-y-4">
           {bookings.map((bk) => {
+            const cover = getEventCover(bk.event.category);
             const canCancel =
               (bk.status === 'CONFIRMED' ||
                 bk.status === 'RESERVED' ||
@@ -237,56 +251,70 @@ export function BookingsPage({
             const canPay =
               (bk.status === 'RESERVED' || bk.status === 'PENDING_PAYMENT') &&
               (!bk.expiresAt || new Date(bk.expiresAt).getTime() > Date.now());
+
             return (
               <li
                 key={bk.id}
-                className="rounded-xl border border-stone-200 bg-white p-5"
+                className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5"
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold text-stone-950">
-                        {bk.event.name}
-                      </h2>
-                      <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${STATUS_BADGE[bk.status]}`}
-                      >
-                        {bk.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm text-stone-600">
-                      {bk.event.venue} &middot;{' '}
-                      <span className="font-mono text-xs">{bk.event.code}</span>
-                    </p>
-                    <p className="mt-1 text-xs text-stone-500">
-                      Event starts: {new Date(bk.event.startsAt).toLocaleString()}
-                    </p>
-                    {bk.expiresAt && canPay && (
-                      <div className="mt-2">
-                        <CountdownBadge expiresAt={bk.expiresAt} />
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex items-start gap-4">
+                    <img
+                      src={cover.src}
+                      alt={cover.alt}
+                      className="h-20 w-24 shrink-0 rounded-xl border border-stone-200 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-stone-950 sm:text-lg">
+                          {bk.event.name}
+                        </h2>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold ${STATUS_BADGE[bk.status]}`}
+                        >
+                          {bk.status}
+                        </span>
                       </div>
-                    )}
+                      <p className="mt-0.5 text-xs font-medium text-stone-500">
+                        {STATUS_HELPER[bk.status]}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-600">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-stone-400" />
+                          {bk.event.venue}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="h-3.5 w-3.5 text-stone-400" />
+                          {formatFriendlyDate(bk.event.startsAt)}
+                        </span>
+                      </div>
+                      {bk.expiresAt && canPay && (
+                        <div className="mt-2.5">
+                          <CountdownBadge expiresAt={bk.expiresAt} />
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="text-left sm:text-right">
-                    <p className="font-mono text-base font-bold tabular-nums text-stone-950">
+                  <div className="flex items-baseline justify-between border-t border-stone-100 pt-2 sm:block sm:border-t-0 sm:pt-0 sm:text-right">
+                    <p className="font-mono text-lg font-bold tabular-nums text-stone-950">
                       {formatMinorMoney(bk.totalPriceMinor, bk.currencyCode)}
                     </p>
                     <p className="font-mono text-xs tabular-nums text-stone-500">
-                      {bk.tickets} &times;{' '}
-                      {formatMinorMoney(bk.unitPriceMinor, bk.currencyCode)}
+                      {bk.tickets} ticket{bk.tickets > 1 ? 's' : ''} &middot;{' '}
+                      {formatMinorMoney(bk.unitPriceMinor, bk.currencyCode)} each
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-xs text-stone-500">
-                  <span>Booked: {new Date(bk.bookedAt).toLocaleString()}</span>
+                  <span>Booked {formatFriendlyDate(bk.bookedAt)}</span>
                   <div className="flex flex-wrap gap-2">
                     {canPay && onInitiatePayment && (
                       <button
                         type="button"
                         onClick={() => void handlePayNow(bk)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E5A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A4637]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E5A47] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0A4637]"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
                         Pay now
@@ -296,7 +324,7 @@ export function BookingsPage({
                       <button
                         type="button"
                         onClick={() => void handleViewTickets(bk)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-900 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-stone-100"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-900 bg-white px-3.5 py-2 text-xs font-semibold text-stone-900 hover:bg-stone-100"
                       >
                         <QrCode className="h-3.5 w-3.5" />
                         View tickets
@@ -307,7 +335,7 @@ export function BookingsPage({
                         <button
                           type="button"
                           onClick={() => setRefundTarget(bk)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           Request refund
@@ -317,7 +345,7 @@ export function BookingsPage({
                       <button
                         type="button"
                         onClick={() => setCancelTarget(bk)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         Cancel booking
@@ -335,20 +363,20 @@ export function BookingsPage({
         open={cancelTarget !== null}
         onClose={() => setCancelTarget(null)}
         titleId="cancel-dialog-title"
-        title="Cancel booking?"
+        title="Cancel this booking?"
       >
         {cancelTarget && (
           <>
             <p className="text-sm text-stone-600">
-              This will release{' '}
-              <span className="font-mono font-semibold text-stone-950">
+              Your{' '}
+              <span className="font-semibold text-stone-950">
                 {cancelTarget.tickets}
               </span>{' '}
               ticket(s) for{' '}
               <span className="font-medium text-stone-950">
                 {cancelTarget.event.name}
               </span>{' '}
-              back into available inventory.
+              will be released so others can book them.
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <button
@@ -376,11 +404,9 @@ export function BookingsPage({
         onClose={() => setTicketsModalBooking(null)}
         titleId="tickets-dialog-title"
         title={
-          ticketsModalBooking
-            ? `Tickets — ${ticketsModalBooking.event.name}`
-            : 'Tickets'
+          ticketsModalBooking ? ticketsModalBooking.event.name : 'Your QR Passes'
         }
-        subtitle="Present these QR passes at the venue entrance."
+        subtitle="Show these QR passes when you arrive at the venue."
         maxWidthClass="max-w-lg"
       >
         <div className="max-h-96 space-y-3 overflow-y-auto pr-1">
@@ -405,7 +431,7 @@ export function BookingsPage({
         open={refundTarget !== null}
         onClose={() => setRefundTarget(null)}
         titleId="refund-dialog-title"
-        title="Request Refund"
+        title="Request a Refund"
         subtitle={
           refundTarget
             ? `${refundTarget.event.name} · Paid ${formatMinorMoney(
@@ -422,7 +448,7 @@ export function BookingsPage({
                 htmlFor="refund-amount"
                 className="block text-sm font-medium text-stone-800"
               >
-                Amount ({refundTarget.currencyCode}, leave blank for full remaining)
+                Refund amount ({refundTarget.currencyCode}, leave empty for full amount)
               </label>
               <input
                 id="refund-amount"
