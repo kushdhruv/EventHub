@@ -1,0 +1,195 @@
+# EventHub — Extensible Event Commerce & Ticket Booking Platform
+
+EventHub is a modular-monolith event discovery and ticket booking platform built with **Node.js, TypeScript, Express, PostgreSQL, Prisma, React, Vite, and Tailwind CSS** using strict **Test-Driven Development (Red → Green → Refactor)**.
+
+Stage 1 (Assessment Core, M1–M8) delivers reliable authentication, event management, search/filtering, general-admission inventory protection, transactional ticket booking, idempotency, booking history, and atomic cancellation while establishing clean architectural boundaries for future payments, refunds, digital QR tickets, notifications, seat maps, waitlists, multi-tenant organizers, and multi-currency support.
+
+---
+
+## Architecture Overview
+
+### Modular Monolith Boundaries
+
+```mermaid
+flowchart TD
+    UI["React + Vite + Tailwind Frontend"] -->|HTTP / Bearer JWT + Idempotency-Key| API["Express API & Middleware"]
+    API --> Identity["Identity Module (Auth, JWT, Bcrypt)"]
+    API --> Events["Events Module (CRUD, Search, Filters)"]
+    API --> Bookings["Bookings Module (Lifecycle, Idempotency)"]
+    Identity --> Users["Users Module (Repository)"]
+    Events --> Inventory["InventoryService (GeneralAdmission)"]
+    Bookings --> Inventory
+    Bookings --> Authz["Shared AuthorizationService"]
+    Events --> Authz
+    Bookings --> Bus["DomainEventPublisher (InMemory Bus)"]
+    Events --> Bus
+    Users --> DB[("PostgreSQL 16 + Prisma")]
+    Events --> DB
+    Inventory --> DB
+    Bookings --> DB
+```
+
+### Transactional Booking & Concurrency Flow
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant API as POST /api/bookings
+    participant Auth as Auth & Policy
+    participant Idem as IdempotencyRecord
+    participant Inv as InventoryService
+    participant DB as PostgreSQL
+
+    User->>API: Request (eventId, tickets, Idempotency-Key)
+    API->>Auth: Verify 1h JWT (Clock) & DB user + policy
+    API->>DB: BEGIN TRANSACTION
+    API->>Idem: Insert (userId, key, fingerprint, IN_PROGRESS)
+    alt Concurrent or repeated Idempotency-Key
+        DB-->>API: Unique constraint (P2002)
+        API->>DB: Load existing record & verify fingerprint
+        API-->>User: 200 Existing Booking (or 409 Mismatch)
+    else New request
+        API->>Inv: Atomic UPDATE events SET seats_available = seats_available - N WHERE starts_at > now AND seats_available >= N
+        alt Insufficient seats or started
+            Inv-->>API: 0 rows -> 409 InsufficientInventory / 422 EventStarted
+            API->>DB: ROLLBACK
+        else Reserved
+            API->>DB: INSERT Booking (unitPriceMinor, totalPriceMinor, currencyCode, CONFIRMED)
+            API->>Idem: Mark COMPLETED with bookingId
+            API->>DB: COMMIT
+            API-->>User: 201 Confirmed Booking
+        end
+    end
+```
+
+---
+
+## Quick Start (Docker Compose)
+
+1. Copy `.env.example` to `.env` if customizing values (defaults work out of the box):
+   ```bash
+   cp .env.example .env
+   ```
+2. Build and start PostgreSQL, Backend (`:4000`), and Frontend (`:5173`):
+   ```bash
+   docker compose up -d --build
+   ```
+   *(If local host port `5432` is already occupied, run with `POSTGRES_PORT=5433 docker compose up -d --build`.)*
+3. Optionally seed demo accounts and sample upcoming events:
+   ```bash
+   cd backend
+   npx prisma db seed
+   ```
+   Seeded demo credentials:
+   - **Admin:** `admin@eventhub.local` / `Admin@12345`
+   - **Attendee:** `user@eventhub.local` / `User@12345`
+4. Open [http://localhost:5173](http://localhost:5173) and verify backend health at [http://localhost:4000/health](http://localhost:4000/health).
+
+---
+
+## Local Development & Verification
+
+### Backend
+```bash
+cd backend
+npm ci
+npx prisma generate
+npx prisma migrate deploy
+npm run lint
+npm run typecheck
+npm run test:coverage
+npm run build
+```
+
+### Frontend
+```bash
+cd frontend
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## API Reference (Stage 1)
+
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Public | Database & clock readiness check |
+| `POST` | `/api/auth/register` | Public | Register `USER` account (normalized email, bcrypt hash, 1h JWT) |
+| `POST` | `/api/auth/login` | Public | Authenticate user & issue 1h JWT |
+| `GET` | `/api/auth/me` | Bearer JWT | Return authenticated user profile |
+| `GET` | `/api/events` | Bearer JWT | Search/filter/sort/paginate upcoming events |
+| `GET` | `/api/events/:id` | Bearer JWT | Retrieve event details |
+| `POST` | `/api/events` | `ADMIN` (DB-verified) | Create event (`code` unique, `currencyCode`, `createdByUserId`) |
+| `PATCH` | `/api/events/:id` | `ADMIN` (DB-verified) | Update metadata (strictly rejects `seatsAvailable`) |
+| `POST` | `/api/events/:id/inventory` | `ADMIN` (DB-verified) | Add ticket inventory via `InventoryService` |
+| `DELETE` | `/api/events/:id` | `ADMIN` (DB-verified) | Delete event only if zero historical bookings exist |
+| `POST` | `/api/bookings` | Bearer JWT | Atomically reserve inventory & create `CONFIRMED` booking (`Idempotency-Key` supported) |
+| `GET` | `/api/bookings` | Bearer JWT | List caller's bookings sorted newest first (including `CANCELLED`) |
+| `GET` | `/api/bookings/:id` | Bearer JWT + Owner/Admin | View single booking with ownership check |
+| `POST` | `/api/bookings/:id/cancel` | Bearer JWT + Owner/Admin | Atomically cancel before event start & restore inventory once |
+
+---
+
+## Screenshots
+
+| Sign In / Registration | Upcoming Events Discovery |
+| :---: | :---: |
+| ![Login](docs/screenshots/01-login.png) | ![Events](docs/screenshots/02-events.png) |
+
+| Booking History | Admin Dashboard |
+| :---: | :---: |
+| ![Bookings](docs/screenshots/03-bookings.png) | ![Admin](docs/screenshots/04-admin.png) |
+
+---
+
+## Verified Test & Coverage Report
+
+- **Backend (`vitest run --coverage` against PostgreSQL 16):**
+  - **21 test files passed, 60 tests passed** (Unit, PostgreSQL Integration, Concurrency, and Hardening suites).
+  - **Overall Backend Line/Statement Coverage:** **93.96%** (target: ≥ 90%), **Branch:** **87.06%**, **Function:** **98.29%**.
+    - `bookings.service.ts`: `96.56%`
+    - `events.service.ts`: `95.76%`
+    - `identity.service.ts`: `93.75%`
+    - `inventory.service.ts`: `98.93%`
+    - `users.service.ts`: `100%`
+  - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
+  - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**.
+- **Frontend (`vitest run` + `vite build`):**
+  - **6 test files passed, 7 tests passed** (Vitest + React Testing Library + jsdom).
+- **Docker Compose & Browser E2E:**
+  - Verified full containerized build (`postgres:16-alpine`, `node:22-alpine` backend, `nginx:1.27-alpine` frontend), live `/health` (`200 ok`), seeded PostgreSQL login, booking creation, booking history, and Admin dashboard via Playwright.
+
+---
+
+## Future Expansion Readiness Gate (Stage 1 → Stage 2)
+
+1. **Centralized booking lifecycle:** Handled in `BookingLifecycle` (`booking-lifecycle.ts`).
+2. **Inventory abstraction:** All seat allocations/releases flow through `InventoryService` (`GeneralAdmissionInventoryService`).
+3. **Payment provider independence:** Zero payment gateway SDK dependencies inside `BookingsService`.
+4. **Currency-aware money abstraction:** Exact integer minor-unit `Money` class and currency metadata registry (`shared/money/money.ts`).
+5. **Centralized authorization:** Evaluated in `AuthorizationService` (`shared/authorization/policy.ts`) with DB-verified admin checks.
+6. **Typed domain events:** `DomainEventPublisher` (`shared/events/domain-event.ts`) emits `event.created`, `event.updated`, `inventory.increased`, `booking.confirmed`, `booking.cancelled`.
+7. **Clear transaction boundaries:** `BookingsService` wraps idempotency, inventory reservation/release, and booking writes inside `prisma.$transaction`.
+8. **Idempotency:** PostgreSQL-backed `IdempotencyRecord` with `(userId, key)` unique constraint and payload fingerprinting.
+9. **Injectable Clock:** `Clock` interface (`SystemClock`, `FixedClock`) governs event start cutoffs, booking timestamps, and JWT expiry.
+10. **No process-local expiry timers:** Deferred cleanly to Stage 2 persistent job runner.
+11. **Regression suite:** 60 backend tests + 7 frontend tests guard all Stage 1 invariants.
+12. **Non-destructive schema:** Historical `Booking` records retain `unitPriceMinor`, `totalPriceMinor`, `currencyCode`, and `ON DELETE RESTRICT`.
+
+---
+
+## My AI Usage
+
+- **AI Assistant Used:** Antigravity (Google DeepMind coding agent) operating in `c:\Incubyte`.
+- **Methodology:** Every milestone (M1–M8) was executed incrementally following **Red → Green → Refactor** TDD:
+  1. Failing unit/integration/concurrency tests were written and executed first (`RED`).
+  2. Minimal modular-monolith production code was implemented (`GREEN`) and verified against real PostgreSQL 16 and Vitest/RTL.
+  3. Edge cases, Docker builds, `.dockerignore`, controlled input UX bugs caught by tests, and coverage gaps were refined (`REFACTOR`).
+- **Verification & Oversight:**
+  - All critical claims were verified directly by executing `eslint`, `tsc --noEmit`, `vitest run --coverage`, `vite build`, `docker compose up -d --build`, and live browser checks via Playwright MCP.
+  - Concurrency safety (`UPDATE ... WHERE seats_available >= qty RETURNING ...`), PostgreSQL `CHECK` constraints, JWT `Clock` testing, and DB-backed `ADMIN` verification were explicitly reviewed and tested rather than mocked.
+- **Prompt & Session Exports:** Stored under [`prompts/`](prompts/README.md).
