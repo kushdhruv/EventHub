@@ -1,7 +1,7 @@
 import 'dotenv/config';
-import { createApp } from './app';
+import { createConfiguredApp } from './app';
 import { parseEnv } from './config/env';
-import { checkDatabaseHealth, createPrismaClient } from './database/prisma';
+import { createPrismaClient } from './database/prisma';
 import { SystemClock } from './shared/clock/clock';
 import { createLogger } from './shared/logging/logger';
 
@@ -11,11 +11,11 @@ async function bootstrap(): Promise<void> {
   const clock = new SystemClock();
   const prisma = createPrismaClient(env.DATABASE_URL);
 
-  const app = createApp({
+  const app = createConfiguredApp({
+    prisma,
+    env,
     clock,
     logger,
-    checkDatabase: () => checkDatabaseHealth(prisma),
-    corsOrigin: env.CORS_ORIGIN,
   });
 
   const server = app.listen(env.PORT, () => {
