@@ -1,0 +1,167 @@
+import type {
+  BookingDto,
+  CreateEventPayload,
+  EventDto,
+  PaginatedEventsDto,
+  SearchEventsParams,
+  UpdateEventPayload,
+  UserDto,
+} from './types';
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000/api';
+
+export class ApiClientError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+
+  constructor(message: string, status: number, code = 'API_ERROR') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  options: {
+    method?: string;
+    token?: string | null;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {
+    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    ...options.headers,
+  };
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const data = (await response.json().catch(() => ({}))) as {
+    error?: { message?: string; code?: string };
+  };
+
+  if (!response.ok) {
+    throw new ApiClientError(
+      data.error?.message ?? 'Request failed',
+      response.status,
+      data.error?.code ?? 'API_ERROR',
+    );
+  }
+
+  return data as T;
+}
+
+export const apiClient = {
+  async register(input: { name: string; email: string; password: string }) {
+    return requestJson<{ user: UserDto; token: string }>('/auth/register', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  async login(input: { email: string; password: string }) {
+    return requestJson<{ user: UserDto; token: string }>('/auth/login', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  async getMe(token: string) {
+    return requestJson<{ user: UserDto }>('/auth/me', { token });
+  },
+
+  async searchEvents(token: string, params: SearchEventsParams = {}) {
+    const searchParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(params)) {
+      if (val !== undefined && val !== '') {
+        searchParams.set(key, String(val));
+      }
+    }
+    const qs = searchParams.toString();
+    return requestJson<PaginatedEventsDto>(
+      `/events${qs ? `?${qs}` : ''}`,
+      { token },
+    );
+  },
+
+  async createEvent(token: string, payload: CreateEventPayload) {
+    const res = await requestJson<{ event: EventDto }>('/events', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+    return res.event;
+  },
+
+  async updateEvent(token: string, id: string, payload: UpdateEventPayload) {
+    const res = await requestJson<{ event: EventDto }>(`/events/${id}`, {
+      method: 'PATCH',
+      token,
+      body: payload,
+    });
+    return res.event;
+  },
+
+  async addInventory(token: string, id: string, additionalSeats: number) {
+    const res = await requestJson<{ event: EventDto }>(
+      `/events/${id}/inventory`,
+      {
+        method: 'POST',
+        token,
+        body: { additionalSeats },
+      },
+    );
+    return res.event;
+  },
+
+  async deleteEvent(token: string, id: string) {
+    await requestJson<void>(`/events/${id}`, {
+      method: 'DELETE',
+      token,
+    });
+  },
+
+  async createBooking(
+    token: string,
+    eventId: string,
+    tickets: number,
+    idempotencyKey: string,
+  ) {
+    const res = await requestJson<{ booking: BookingDto }>('/bookings', {
+      method: 'POST',
+      token,
+      body: { eventId, tickets },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+    return res.booking;
+  },
+
+  async listBookings(token: string) {
+    const res = await requestJson<{ items: BookingDto[] }>('/bookings', {
+      token,
+    });
+    return res.items;
+  },
+
+  async cancelBooking(token: string, bookingId: string) {
+    const res = await requestJson<{ booking: BookingDto }>(
+      `/bookings/${bookingId}/cancel`,
+      {
+        method: 'POST',
+        token,
+      },
+    );
+    return res.booking;
+  },
+};

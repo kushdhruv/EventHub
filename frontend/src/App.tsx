@@ -1,52 +1,149 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Navbar } from './components/Navbar';
+import { apiClient } from './lib/api';
+import type { UserDto } from './lib/types';
+import { AdminPage } from './pages/AdminPage';
+import { AuthPage } from './pages/AuthPage';
+import { BookingsPage } from './pages/BookingsPage';
+import { EventsPage } from './pages/EventsPage';
 
-function HomeShell() {
-  return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-4 py-8 sm:px-6 lg:px-8">
-      <header className="border-b border-slate-200 pb-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              EventHub
-            </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Event Commerce &amp; Ticket Booking Platform
-            </p>
-          </div>
-          <span className="inline-flex w-fit items-center rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-            Foundation Ready
-          </span>
-        </div>
-      </header>
-
-      <section aria-labelledby="platform-status-heading" className="mt-8 grid gap-6 sm:grid-cols-2">
-        <article className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 id="platform-status-heading" className="text-base font-semibold text-slate-900">
-            Core Booking Engine
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Modular monolith architecture backed by PostgreSQL, Prisma, and strict transactional
-            inventory boundaries.
-          </p>
-        </article>
-        <article className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-base font-semibold text-slate-900">Milestone M1 Active</h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Authentication, event management, booking workflows, and admin dashboards will be
-            delivered incrementally in M2–M6.
-          </p>
-        </article>
-      </section>
-    </main>
-  );
-}
+const TOKEN_STORAGE_KEY = 'eventhub_token';
 
 export function App() {
+  const [token, setToken] = useState<string | null>(() =>
+    localStorage.getItem(TOKEN_STORAGE_KEY),
+  );
+  const [user, setUser] = useState<UserDto | null>(null);
+  const [initializing, setInitializing] = useState<boolean>(() =>
+    Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)),
+  );
+
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setToken(null);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setInitializing(false);
+      return;
+    }
+
+    let cancelled = false;
+    apiClient
+      .getMe(token)
+      .then((res) => {
+        if (!cancelled) {
+          setUser(res.user);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          handleLogout();
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setInitializing(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, handleLogout]);
+
+  async function handleLogin(input: { email: string; password: string }) {
+    const res = await apiClient.login(input);
+    localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+    setToken(res.token);
+    setUser(res.user);
+  }
+
+  async function handleRegister(input: {
+    name: string;
+    email: string;
+    password: string;
+  }) {
+    const res = await apiClient.register(input);
+    localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+    setToken(res.token);
+    setUser(res.user);
+  }
+
+  if (initializing) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-600">
+        Restoring EventHub session...
+      </main>
+    );
+  }
+
+  if (!token || !user) {
+    return <AuthPage onLogin={handleLogin} onRegister={handleRegister} />;
+  }
+
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="*" element={<HomeShell />} />
-      </Routes>
+      <div className="min-h-screen bg-slate-50">
+        <Navbar user={user} onLogout={handleLogout} />
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <EventsPage
+                onSearch={(params) => apiClient.searchEvents(token, params)}
+                onBook={(eventId, tickets, idempotencyKey) =>
+                  apiClient.createBooking(token, eventId, tickets, idempotencyKey)
+                }
+              />
+            }
+          />
+          <Route
+            path="/bookings"
+            element={
+              <BookingsPage
+                onLoadBookings={() => apiClient.listBookings(token)}
+                onCancelBooking={(bookingId) =>
+                  apiClient.cancelBooking(token, bookingId)
+                }
+              />
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              user.role === 'ADMIN' ? (
+                <AdminPage
+                  onLoadEvents={async () =>
+                    (
+                      await apiClient.searchEvents(token, {
+                        includePast: 'true',
+                        limit: 100,
+                      })
+                    ).items
+                  }
+                  onCreateEvent={(payload) =>
+                    apiClient.createEvent(token, payload)
+                  }
+                  onUpdateEvent={(id, payload) =>
+                    apiClient.updateEvent(token, id, payload)
+                  }
+                  onAddInventory={(id, seats) =>
+                    apiClient.addInventory(token, id, seats)
+                  }
+                  onDeleteEvent={(id) => apiClient.deleteEvent(token, id)}
+                />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
     </BrowserRouter>
   );
 }

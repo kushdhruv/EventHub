@@ -1,12 +1,17 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from './App';
 
-describe('App foundation shell', () => {
-  it('renders EventHub application header and status view', () => {
+describe('App shell', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('renders EventHub authentication screen when signed out', () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: /EventHub/i })).toBeInTheDocument();
     expect(screen.getByText(/Event Commerce & Ticket Booking Platform/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 });
