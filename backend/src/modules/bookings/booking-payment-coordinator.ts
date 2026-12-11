@@ -35,6 +35,10 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
     });
   }
 
+  async lockBookingRow(bookingId: string, tx: PrismaTx): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${bookingId}::uuid FOR UPDATE`;
+  }
+
   async markPendingPaymentIfReserved(
     bookingId: string,
     now: Date,

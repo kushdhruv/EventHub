@@ -12,6 +12,7 @@ import {
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
 import { Money } from '../../shared/money/money';
+import { isUniqueConstraintError } from '../bookings/bookings.repository';
 import type { TransactionRunner } from '../bookings/bookings.service';
 import type { PrismaTx } from '../inventory/inventory.service';
 import type { PaymentProviderAdapter } from '../payments/payment-provider';
@@ -86,74 +87,105 @@ export class RefundsService implements RefundOutcomeHandler {
       return { refund: existing, replayed: true };
     }
 
-    const result = await this.runInTransaction(async (tx) => {
-      // Serialize concurrent refund calculations against the authoritative payment row.
-      await this.refundsRepository.lockPaymentRow(succeededPayment.id, tx);
+    let txResult: RequestRefundResult;
+    try {
+      txResult = await this.runInTransaction(async (tx) => {
+        // Serialize concurrent refund calculations & idempotency checks against the payment row.
+        await this.refundsRepository.lockPaymentRow(succeededPayment.id, tx);
 
-      const alreadyCommitted =
-        await this.refundsRepository.sumCommittedRefundsForPayment(
-          succeededPayment.id,
-          tx,
-        );
-      const remainingMinor = succeededPayment.amountMinor - alreadyCommitted;
-      const requestedMinor = input.amountMinor ?? remainingMinor;
+        const existingInTx =
+          await this.refundsRepository.findByPaymentAndIdempotencyKey(
+            succeededPayment.id,
+            idempotencyKey,
+            tx,
+          );
+        if (existingInTx) {
+          return { refund: existingInTx, replayed: true };
+        }
 
-      if (requestedMinor <= 0 || requestedMinor > remainingMinor) {
-        throw new UnprocessableEntityError(
-          `Refund amount (${requestedMinor}) exceeds remaining refundable balance (${remainingMinor})`,
-          'REFUND_EXCEEDS_PAYMENT',
-        );
-      }
+        const alreadyCommitted =
+          await this.refundsRepository.sumCommittedRefundsForPayment(
+            succeededPayment.id,
+            tx,
+          );
+        const remainingMinor = succeededPayment.amountMinor - alreadyCommitted;
+        const requestedMinor = input.amountMinor ?? remainingMinor;
 
-      const money = Money.ofMinor(requestedMinor, succeededPayment.currencyCode);
-      const providerResp = await this.providerAdapter.initiateRefund({
-        paymentReference: succeededPayment.providerReference!,
-        amountMinor: money.amountMinor,
-        currencyCode: money.currencyCode,
-        idempotencyKey,
-        reason: input.reason,
-      });
+        if (requestedMinor <= 0 || requestedMinor > remainingMinor) {
+          throw new UnprocessableEntityError(
+            `Refund amount (${requestedMinor}) exceeds remaining refundable balance (${remainingMinor})`,
+            'REFUND_EXCEEDS_PAYMENT',
+          );
+        }
 
-      const status: RefundStatus =
-        providerResp.immediateOutcome === 'SUCCEEDED'
-          ? 'SUCCEEDED'
-          : providerResp.immediateOutcome === 'FAILED'
-            ? 'FAILED'
-            : 'PENDING';
-
-      return this.refundsRepository.create(
-        {
-          paymentId: succeededPayment.id,
-          bookingId: booking.id,
+        const money = Money.ofMinor(requestedMinor, succeededPayment.currencyCode);
+        const providerResp = await this.providerAdapter.initiateRefund({
+          paymentReference: succeededPayment.providerReference!,
           amountMinor: money.amountMinor,
           currencyCode: money.currencyCode,
-          provider: succeededPayment.provider,
-          providerRefundReference: providerResp.providerRefundReference,
-          refundStatus: status,
           idempotencyKey,
           reason: input.reason,
-          ...(providerResp.failureReason !== undefined
-            ? { failureReason: providerResp.failureReason }
-            : {}),
-        },
-        tx,
-      );
-    });
+        });
+
+        const status: RefundStatus =
+          providerResp.immediateOutcome === 'SUCCEEDED'
+            ? 'SUCCEEDED'
+            : providerResp.immediateOutcome === 'FAILED'
+              ? 'FAILED'
+              : 'PENDING';
+
+        const created = await this.refundsRepository.create(
+          {
+            paymentId: succeededPayment.id,
+            bookingId: booking.id,
+            amountMinor: money.amountMinor,
+            currencyCode: money.currencyCode,
+            provider: succeededPayment.provider,
+            providerRefundReference: providerResp.providerRefundReference,
+            refundStatus: status,
+            idempotencyKey,
+            reason: input.reason,
+            ...(providerResp.failureReason !== undefined
+              ? { failureReason: providerResp.failureReason }
+              : {}),
+          },
+          tx,
+        );
+
+        return { refund: created, replayed: false };
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const winner =
+          await this.refundsRepository.findByPaymentAndIdempotencyKey(
+            succeededPayment.id,
+            idempotencyKey,
+          );
+        if (winner) {
+          return { refund: winner, replayed: true };
+        }
+      }
+      throw error;
+    }
+
+    if (txResult.replayed) {
+      return txResult;
+    }
 
     await this.eventBus.publish({
       eventId: randomUUID(),
       type: 'refund.initiated',
       occurredAt: this.clock.now(),
       payload: {
-        refundId: result.id,
-        paymentId: result.paymentId,
-        bookingId: result.bookingId,
-        amountMinor: result.amountMinor,
-        currencyCode: result.currencyCode,
+        refundId: txResult.refund.id,
+        paymentId: txResult.refund.paymentId,
+        bookingId: txResult.refund.bookingId,
+        amountMinor: txResult.refund.amountMinor,
+        currencyCode: txResult.refund.currencyCode,
       },
     });
 
-    return { refund: result, replayed: false };
+    return txResult;
   }
 
   async processRefundOutcome(

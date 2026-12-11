@@ -12,6 +12,7 @@ import {
   UnprocessableEntityError,
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
+import { isUniqueConstraintError } from '../bookings/bookings.repository';
 import type { BookingLifecycle } from '../bookings/booking-lifecycle';
 import type { TransactionRunner } from '../bookings/bookings.service';
 import type { PrismaTx } from '../inventory/inventory.service';
@@ -37,6 +38,7 @@ export interface BookingPaymentCoordinator {
     bookingId: string,
     tx?: PrismaTx,
   ): Promise<PayableBookingSnapshot | null>;
+  lockBookingRow?(bookingId: string, tx: PrismaTx): Promise<void>;
   markPendingPaymentIfReserved(
     bookingId: string,
     now: Date,
@@ -140,63 +142,109 @@ export class PaymentsService {
       now,
     });
 
-    const providerInit = await this.providerAdapter.initiatePayment({
-      bookingId: booking.id,
-      amountMinor: booking.totalPriceMinor,
-      currencyCode: booking.currencyCode,
-      idempotencyKey,
-    });
+    let txResult: {
+      payment: PaymentRecord;
+      checkoutUrl?: string;
+      replayed: boolean;
+    };
 
-    const payment = await this.runInTransaction(async (tx) => {
-      const fresh = await this.bookingCoordinator!.getBookingSnapshot(
-        bookingId,
-        tx,
-      );
-      if (!fresh) {
-        throw new NotFoundError('Booking not found');
-      }
-      this.lifecycle!.assertPayable({
-        status: fresh.status,
-        expiresAt: fresh.expiresAt,
-        now,
-      });
+    try {
+      txResult = await this.runInTransaction(async (tx) => {
+        if (this.bookingCoordinator!.lockBookingRow) {
+          await this.bookingCoordinator!.lockBookingRow(bookingId, tx);
+        }
 
-      await this.bookingCoordinator!.markPendingPaymentIfReserved(
-        bookingId,
-        now,
-        tx,
-      );
+        const existingInTx =
+          await this.paymentsRepository.findByBookingAndIdempotencyKey(
+            bookingId,
+            idempotencyKey,
+            tx,
+          );
+        if (existingInTx) {
+          return { payment: existingInTx, replayed: true };
+        }
 
-      return this.paymentsRepository.create(
-        {
+        const fresh = await this.bookingCoordinator!.getBookingSnapshot(
+          bookingId,
+          tx,
+        );
+        if (!fresh) {
+          throw new NotFoundError('Booking not found');
+        }
+        this.lifecycle!.assertPayable({
+          status: fresh.status,
+          expiresAt: fresh.expiresAt,
+          now,
+        });
+
+        const providerInit = await this.providerAdapter.initiatePayment({
           bookingId: fresh.id,
-          provider: this.providerAdapter.providerName,
-          providerReference: providerInit.providerReference,
           amountMinor: fresh.totalPriceMinor,
           currencyCode: fresh.currencyCode,
-          paymentStatus: 'PENDING',
           idempotencyKey,
-        },
-        tx,
-      );
-    });
+        });
+
+        await this.bookingCoordinator!.markPendingPaymentIfReserved(
+          bookingId,
+          now,
+          tx,
+        );
+
+        const created = await this.paymentsRepository.create(
+          {
+            bookingId: fresh.id,
+            provider: this.providerAdapter.providerName,
+            providerReference: providerInit.providerReference,
+            amountMinor: fresh.totalPriceMinor,
+            currencyCode: fresh.currencyCode,
+            paymentStatus: 'PENDING',
+            idempotencyKey,
+          },
+          tx,
+        );
+
+        return {
+          payment: created,
+          checkoutUrl: providerInit.checkoutUrl,
+          replayed: false,
+        };
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const winner =
+          await this.paymentsRepository.findByBookingAndIdempotencyKey(
+            bookingId,
+            idempotencyKey,
+          );
+        if (winner) {
+          return { payment: winner, replayed: true };
+        }
+      }
+      throw error;
+    }
+
+    if (txResult.replayed) {
+      return { payment: txResult.payment, replayed: true };
+    }
 
     await this.eventBus.publish({
       eventId: randomUUID(),
       type: 'payment.initiated',
       occurredAt: this.clock.now(),
       payload: {
-        paymentId: payment.id,
-        bookingId: payment.bookingId,
-        provider: payment.provider,
-        amountMinor: payment.amountMinor,
-        currencyCode: payment.currencyCode,
+        paymentId: txResult.payment.id,
+        bookingId: txResult.payment.bookingId,
+        provider: txResult.payment.provider,
+        amountMinor: txResult.payment.amountMinor,
+        currencyCode: txResult.payment.currencyCode,
       },
     });
 
     return {
-      payment,
-      checkoutUrl: providerInit.checkoutUrl,
+      payment: txResult.payment,
+      ...(txResult.checkoutUrl !== undefined
+        ? { checkoutUrl: txResult.checkoutUrl }
+        : {}),
       replayed: false,
     };
   }
