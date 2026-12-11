@@ -21,6 +21,7 @@ export function getTestEnv(): EnvConfig {
     LOG_LEVEL: 'silent',
     RESERVATION_TTL_SECONDS: 900,
     PAYMENT_WEBHOOK_SECRET: 'integration-test-webhook-secret',
+    QR_SIGNING_SECRET: 'integration-test-qr-signing-secret',
   };
 }
 
@@ -30,6 +31,6 @@ export function createTestPrisma(): PrismaClient {
 
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE refunds, webhook_events, payments, idempotency_records, bookings, events, users RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE notifications, outbox_events, tickets, refunds, webhook_events, payments, idempotency_records, bookings, events, users RESTART IDENTITY CASCADE',
   );
 }

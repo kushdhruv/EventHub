@@ -138,6 +138,9 @@ npm run build
 | `GET` | `/api/bookings/:id/refunds` | Bearer JWT + Owner/Admin | List refund records for booking |
 | `POST` | `/api/webhooks/payments/:provider` | HMAC Signature | Process signed `payment.*` / `refund.*` webhooks with duplicate protection |
 | `POST` | `/api/admin/payments/reconcile` | `ADMIN` (DB-verified) | Reconcile pending payments and refunds against provider status |
+| `GET` | `/api/bookings/:id/tickets` | Bearer JWT + Owner/Admin | List individually issued tickets (`uniqueTicketCode`, signed QR token) |
+| `POST` | `/api/tickets/verify` | `ADMIN` (DB-verified) | Verify HMAC QR payload and atomically mark ticket `USED` |
+| `GET` | `/api/notifications` | Bearer JWT | List caller's email/SMS notification delivery history |
 
 ---
 
@@ -156,15 +159,17 @@ npm run build
 ## Verified Test & Coverage Report
 
 - **Backend (`vitest run --coverage` against PostgreSQL 16):**
-  - **24 test files passed, 68 tests passed** (Stage 1 + Stage 2 M9–M10 Unit, PostgreSQL Integration, Concurrency, and Hardening suites).
-  - **Overall Backend Line/Statement Coverage:** **92.06%** (target: ≥ 90%), **Branch:** **81.43%**, **Function:** **98.36%**.
-    - `bookings.service.ts`: `97.25%`
+  - **27 test files passed, 77 tests passed** (Stage 1 + Stage 2 M9–M10 + Stage 3 M11 Unit, PostgreSQL Integration, Load/Concurrency, and Hardening suites).
+  - **Overall Backend Line/Statement Coverage:** **92.27%** (target: ≥ 90%), **Branch:** **81.92%**, **Function:** **98.68%**.
+    - `bookings` module: `97.25%` (`booking-payment-coordinator.ts`: `100%`)
+    - `ticketing` module: `95.5%`
+    - `shared/events` (domain events & outbox): `96.09%`
     - `events.service.ts`: `95.76%`
     - `identity.service.ts`: `93.75%`
     - `inventory.service.ts`: `98.93%`
-    - `users.service.ts`: `100%`
-    - `payments` module: `89.92%` (`webhooks.routes.ts`: `97.77%`, `simulated-gateway.adapter.ts`: `93.1%`)
-    - `refunds` module: `83.41%` (`refunds.routes.ts`: `93.61%`)
+    - `notifications` module: `88.94%`
+    - `payments` module: `88.65%`
+    - `refunds` module: `82.4%`
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
   - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**.
 - **Frontend (`vitest run` + `vite build`):**

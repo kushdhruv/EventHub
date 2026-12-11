@@ -11,10 +11,10 @@ import { PrismaBookingPaymentCoordinator } from './modules/bookings/booking-paym
 import { PrismaBookingsRepository } from './modules/bookings/bookings.repository';
 import { createBookingsRouter } from './modules/bookings/bookings.routes';
 import { BookingsService } from './modules/bookings/bookings.service';
-import { createAuthMiddleware } from './modules/identity/auth.middleware';
 import { createEventsRouter } from './modules/events/events.routes';
 import { PrismaEventsRepository } from './modules/events/events.repository';
 import { EventsService } from './modules/events/events.service';
+import { createAuthMiddleware } from './modules/identity/auth.middleware';
 import { createIdentityRouter } from './modules/identity/identity.routes';
 import { IdentityService } from './modules/identity/identity.service';
 import { BcryptPasswordHasher } from './modules/identity/password-hasher';
@@ -23,8 +23,15 @@ import {
   parseDurationSeconds,
 } from './modules/identity/token-service';
 import { GeneralAdmissionInventoryService } from './modules/inventory/inventory.service';
-import type { PaymentProviderAdapter } from './modules/payments/payment-provider';
+import {
+  InMemoryNotificationAdapter,
+  type NotificationProviderAdapter,
+} from './modules/notifications/notification-provider';
+import { PrismaNotificationsRepository } from './modules/notifications/notifications.repository';
+import { createNotificationsRouter } from './modules/notifications/notifications.routes';
+import { NotificationsService } from './modules/notifications/notifications.service';
 import { createAdminPaymentsRouter } from './modules/payments/admin-payments.routes';
+import type { PaymentProviderAdapter } from './modules/payments/payment-provider';
 import { PrismaPaymentsRepository } from './modules/payments/payments.repository';
 import { createPaymentsRouter } from './modules/payments/payments.routes';
 import { PaymentsService } from './modules/payments/payments.service';
@@ -33,6 +40,13 @@ import { createWebhooksRouter } from './modules/payments/webhooks.routes';
 import { PrismaRefundsRepository } from './modules/refunds/refunds.repository';
 import { createRefundsRouter } from './modules/refunds/refunds.routes';
 import { RefundsService } from './modules/refunds/refunds.service';
+import { QrTokenService } from './modules/ticketing/qr-token';
+import { PrismaTicketingRepository } from './modules/ticketing/ticketing.repository';
+import {
+  createBookingTicketsRouter,
+  createTicketsVerifyRouter,
+} from './modules/ticketing/ticketing.routes';
+import { TicketingService } from './modules/ticketing/ticketing.service';
 import { PrismaUsersRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
 import { createHealthHandler } from './observability/health';
@@ -43,6 +57,7 @@ import {
   InMemoryDomainEventBus,
   type DomainEventPublisher,
 } from './shared/events/domain-event';
+import { PrismaOutboxRepository } from './shared/events/outbox.repository';
 import type { AppLogger } from './shared/logging/logger';
 
 export interface AppDependencies {
@@ -55,6 +70,9 @@ export interface AppDependencies {
   bookingsRouter?: Router;
   paymentsRouter?: Router;
   refundsRouter?: Router;
+  bookingTicketsRouter?: Router;
+  ticketsVerifyRouter?: Router;
+  notificationsRouter?: Router;
   webhooksRouter?: Router;
   adminPaymentsRouter?: Router;
 }
@@ -96,6 +114,15 @@ export function createApp(deps: AppDependencies): Express {
   if (deps.refundsRouter) {
     app.use('/api/bookings', deps.refundsRouter);
   }
+  if (deps.bookingTicketsRouter) {
+    app.use('/api/bookings', deps.bookingTicketsRouter);
+  }
+  if (deps.ticketsVerifyRouter) {
+    app.use('/api/tickets', deps.ticketsVerifyRouter);
+  }
+  if (deps.notificationsRouter) {
+    app.use('/api/notifications', deps.notificationsRouter);
+  }
   if (deps.webhooksRouter) {
     app.use('/api/webhooks/payments', deps.webhooksRouter);
   }
@@ -119,9 +146,11 @@ export function createConfiguredApp(options: {
   logger: AppLogger;
   eventBus?: DomainEventPublisher;
   paymentProvider?: PaymentProviderAdapter;
+  notificationProvider?: NotificationProviderAdapter;
 }): Express {
   const authz = new AuthorizationService();
   const eventBus = options.eventBus ?? new InMemoryDomainEventBus();
+  const outboxRepository = new PrismaOutboxRepository(options.prisma);
 
   const usersRepository = new PrismaUsersRepository(options.prisma);
   const usersService = new UsersService(usersRepository);
@@ -159,6 +188,23 @@ export function createConfiguredApp(options: {
     requireAdmin,
   );
 
+  // Ticketing & booking coordinator wiring
+  const qrTokenService = new QrTokenService(options.env.QR_SIGNING_SECRET);
+  const ticketingRepository = new PrismaTicketingRepository(options.prisma);
+  const baseCoordinator = new PrismaBookingPaymentCoordinator(options.prisma);
+  const ticketingService = new TicketingService(
+    ticketingRepository,
+    qrTokenService,
+    baseCoordinator,
+    authz,
+    options.clock,
+  );
+  const bookingCoordinator = new PrismaBookingPaymentCoordinator(
+    options.prisma,
+    ticketingService,
+    outboxRepository,
+  );
+
   const bookingsRepository = new PrismaBookingsRepository(options.prisma);
   const bookingLifecycle = new BookingLifecycle();
   const bookingsService = new BookingsService(
@@ -170,6 +216,8 @@ export function createConfiguredApp(options: {
     eventBus,
     (fn) => options.prisma.$transaction((tx) => fn(tx)),
     options.env.RESERVATION_TTL_SECONDS,
+    ticketingService,
+    outboxRepository,
   );
   const bookingsRouter = createBookingsRouter(bookingsService, authenticate);
 
@@ -177,7 +225,6 @@ export function createConfiguredApp(options: {
   const paymentProvider =
     options.paymentProvider ??
     new SimulatedGatewayAdapter(options.env.PAYMENT_WEBHOOK_SECRET);
-  const bookingCoordinator = new PrismaBookingPaymentCoordinator(options.prisma);
   const paymentsService = new PaymentsService(
     paymentsRepository,
     paymentProvider,
@@ -201,8 +248,33 @@ export function createConfiguredApp(options: {
   );
   paymentsService.setRefundOutcomeHandler(refundsService);
 
+  const notificationsRepository = new PrismaNotificationsRepository(
+    options.prisma,
+  );
+  const notificationProvider =
+    options.notificationProvider ?? new InMemoryNotificationAdapter();
+  const notificationsService = new NotificationsService(
+    notificationsRepository,
+    notificationProvider,
+    authz,
+    options.clock,
+  );
+
   const paymentsRouter = createPaymentsRouter(paymentsService, authenticate);
   const refundsRouter = createRefundsRouter(refundsService, authenticate);
+  const bookingTicketsRouter = createBookingTicketsRouter(
+    ticketingService,
+    authenticate,
+  );
+  const ticketsVerifyRouter = createTicketsVerifyRouter(
+    ticketingService,
+    authenticate,
+    requireAdmin,
+  );
+  const notificationsRouter = createNotificationsRouter(
+    notificationsService,
+    authenticate,
+  );
   const webhooksRouter = createWebhooksRouter(paymentsService);
   const adminPaymentsRouter = createAdminPaymentsRouter(
     paymentsService,
@@ -221,6 +293,9 @@ export function createConfiguredApp(options: {
     bookingsRouter,
     paymentsRouter,
     refundsRouter,
+    bookingTicketsRouter,
+    ticketsVerifyRouter,
+    notificationsRouter,
     webhooksRouter,
     adminPaymentsRouter,
   });

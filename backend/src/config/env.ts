@@ -17,6 +17,10 @@ const envSchema = z.object({
     .string()
     .min(16, 'PAYMENT_WEBHOOK_SECRET must be at least 16 characters long')
     .default('dev-webhook-secret-change-in-production'),
+  QR_SIGNING_SECRET: z
+    .string()
+    .min(16, 'QR_SIGNING_SECRET must be at least 16 characters long')
+    .default('dev-qr-signing-secret-change-in-production'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

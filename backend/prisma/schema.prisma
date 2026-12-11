@@ -33,6 +33,29 @@ enum RefundStatus {
   FAILED
 }
 
+enum TicketStatus {
+  ISSUED
+  USED
+  CANCELLED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
 model User {
   id           String   @id @default(uuid()) @db.Uuid
   name         String
@@ -45,6 +68,8 @@ model User {
   createdEvents      Event[]             @relation("EventCreator")
   bookings           Booking[]
   idempotencyRecords IdempotencyRecord[]
+  tickets            Ticket[]
+  notifications      Notification[]
 
   @@map("users")
 }
@@ -66,6 +91,7 @@ model Event {
 
   createdBy User      @relation("EventCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   bookings  Booking[]
+  tickets   Ticket[]
 
   @@index([startsAt])
   @@index([category])
@@ -91,6 +117,7 @@ model Booking {
   idempotencyRecords IdempotencyRecord[]
   payments           Payment[]
   refunds            Refund[]
+  issuedTickets      Ticket[]
 
   @@index([userId, bookedAt(sort: Desc)])
   @@index([eventId])
@@ -173,4 +200,66 @@ model WebhookEvent {
 
   @@unique([provider, providerEventId])
   @@map("webhook_events")
+}
+
+model Ticket {
+  id               String       @id @default(uuid()) @db.Uuid
+  bookingId        String       @map("booking_id") @db.Uuid
+  eventId          String       @map("event_id") @db.Uuid
+  userId           String       @map("user_id") @db.Uuid
+  ticketNumber     Int          @map("ticket_number")
+  uniqueTicketCode String       @unique @map("unique_ticket_code")
+  qrPayloadToken   String       @map("qr_payload_token")
+  ticketStatus     TicketStatus @default(ISSUED) @map("ticket_status")
+  issuedAt         DateTime     @default(now()) @map("issued_at") @db.Timestamptz(3)
+  usedAt           DateTime?    @map("used_at") @db.Timestamptz(3)
+  cancelledAt      DateTime?    @map("cancelled_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, ticketNumber])
+  @@index([eventId])
+  @@index([userId])
+  @@map("tickets")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  eventType     String       @map("event_type")
+  aggregateType String       @map("aggregate_type")
+  aggregateId   String       @map("aggregate_id")
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextRetryAt   DateTime     @default(now()) @map("next_retry_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
+
+  @@index([status, nextRetryAt])
+  @@map("outbox_events")
+}
+
+model Notification {
+  id               String              @id @default(uuid()) @db.Uuid
+  userId           String              @map("user_id") @db.Uuid
+  eventType        String              @map("event_type")
+  channel          NotificationChannel @default(EMAIL)
+  recipient        String
+  subject          String
+  body             String
+  deduplicationKey String              @unique @map("deduplication_key")
+  status           NotificationStatus  @default(PENDING)
+  attempts         Int                 @default(0)
+  lastError        String?             @map("last_error")
+  sentAt           DateTime?           @map("sent_at") @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
 }

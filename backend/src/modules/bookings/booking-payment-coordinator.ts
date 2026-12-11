@@ -1,16 +1,22 @@
 import type { PrismaClient } from '@prisma/client';
+import type { OutboxRepository } from '../../shared/events/outbox.repository';
 import type { PrismaTx } from '../inventory/inventory.service';
 import type {
   BookingPaymentCoordinator,
   PayableBookingSnapshot,
 } from '../payments/payments.service';
+import type { BookingTicketingPort } from '../ticketing/ticketing.service';
 
 /**
  * Bookings-owned adapter exposing narrow state transitions for PaymentsService
  * so Payments never accesses the bookings repository directly.
  */
 export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinator {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly ticketingPort?: BookingTicketingPort,
+    private readonly outboxRepository?: OutboxRepository,
+  ) {}
 
   private client(tx?: PrismaTx): PrismaClient | PrismaTx {
     return tx ?? this.prisma;
@@ -59,7 +65,8 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
     now: Date,
     tx?: PrismaTx,
   ): Promise<boolean> {
-    const result = await this.client(tx).booking.updateMany({
+    const db = this.client(tx);
+    const result = await db.booking.updateMany({
       where: {
         id: bookingId,
         status: { in: ['RESERVED', 'PENDING_PAYMENT'] },
@@ -70,6 +77,43 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
         expiresAt: null,
       },
     });
-    return result.count === 1;
+    if (result.count !== 1) {
+      return false;
+    }
+
+    const confirmed = await this.getBookingSnapshot(bookingId, tx);
+    if (confirmed) {
+      if (this.ticketingPort) {
+        await this.ticketingPort.issueTicketsForBooking(
+          {
+            bookingId: confirmed.id,
+            eventId: confirmed.eventId,
+            userId: confirmed.userId,
+            tickets: confirmed.tickets,
+          },
+          tx,
+        );
+      }
+      if (this.outboxRepository) {
+        await this.outboxRepository.enqueue(
+          {
+            eventType: 'booking.confirmed',
+            aggregateType: 'Booking',
+            aggregateId: confirmed.id,
+            payload: {
+              bookingId: confirmed.id,
+              eventId: confirmed.eventId,
+              userId: confirmed.userId,
+              tickets: confirmed.tickets,
+              totalPriceMinor: confirmed.totalPriceMinor,
+              currencyCode: confirmed.currencyCode,
+            },
+          },
+          tx,
+        );
+      }
+    }
+
+    return true;
   }
 }

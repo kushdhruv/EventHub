@@ -9,11 +9,13 @@ import {
   NotFoundError,
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
+import type { OutboxRepository } from '../../shared/events/outbox.repository';
 import { Money } from '../../shared/money/money';
 import type {
   InventoryService,
   PrismaTx,
 } from '../inventory/inventory.service';
+import type { BookingTicketingPort } from '../ticketing/ticketing.service';
 import type { BookingLifecycle } from './booking-lifecycle';
 import {
   isUniqueConstraintError,
@@ -58,6 +60,8 @@ export class BookingsService {
     private readonly eventBus: DomainEventPublisher,
     private readonly runInTransaction: TransactionRunner,
     private readonly reservationTtlSeconds = 900,
+    private readonly ticketingPort?: BookingTicketingPort,
+    private readonly outboxRepository?: OutboxRepository,
   ) {}
 
   async createBooking(
@@ -154,6 +158,38 @@ export class BookingsService {
             created.id,
             tx,
           );
+        }
+
+        if (mode === 'INSTANT') {
+          if (this.ticketingPort) {
+            await this.ticketingPort.issueTicketsForBooking(
+              {
+                bookingId: created.id,
+                eventId: created.eventId,
+                userId: created.userId,
+                tickets: created.tickets,
+              },
+              tx,
+            );
+          }
+          if (this.outboxRepository) {
+            await this.outboxRepository.enqueue(
+              {
+                eventType: 'booking.confirmed',
+                aggregateType: 'Booking',
+                aggregateId: created.id,
+                payload: {
+                  bookingId: created.id,
+                  eventId: created.eventId,
+                  userId: created.userId,
+                  tickets: created.tickets,
+                  totalPriceMinor: created.totalPriceMinor,
+                  currencyCode: created.currencyCode,
+                },
+              },
+              tx,
+            );
+          }
         }
 
         return created;
@@ -293,6 +329,27 @@ export class BookingsService {
         booking.tickets,
         tx,
       );
+
+      if (this.ticketingPort) {
+        await this.ticketingPort.cancelTicketsForBooking(bookingId, now, tx);
+      }
+
+      if (this.outboxRepository) {
+        await this.outboxRepository.enqueue(
+          {
+            eventType: 'booking.cancelled',
+            aggregateType: 'Booking',
+            aggregateId: updated.id,
+            payload: {
+              bookingId: updated.id,
+              eventId: updated.eventId,
+              userId: updated.userId,
+              restoredTickets: updated.tickets,
+            },
+          },
+          tx,
+        );
+      }
 
       return updated;
     });
