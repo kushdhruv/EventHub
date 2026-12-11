@@ -6,6 +6,10 @@ import type { EnvConfig } from './config/env';
 import { checkDatabaseHealth } from './database/prisma';
 import { errorHandlerMiddleware } from './middleware/error-handler';
 import { requestIdMiddleware } from './middleware/request-id';
+import { BookingLifecycle } from './modules/bookings/booking-lifecycle';
+import { PrismaBookingsRepository } from './modules/bookings/bookings.repository';
+import { createBookingsRouter } from './modules/bookings/bookings.routes';
+import { BookingsService } from './modules/bookings/bookings.service';
 import { createAuthMiddleware } from './modules/identity/auth.middleware';
 import { createEventsRouter } from './modules/events/events.routes';
 import { PrismaEventsRepository } from './modules/events/events.repository';
@@ -37,6 +41,7 @@ export interface AppDependencies {
   corsOrigin: string;
   authRouter?: Router;
   eventsRouter?: Router;
+  bookingsRouter?: Router;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -59,6 +64,9 @@ export function createApp(deps: AppDependencies): Express {
   }
   if (deps.eventsRouter) {
     app.use('/api/events', deps.eventsRouter);
+  }
+  if (deps.bookingsRouter) {
+    app.use('/api/bookings', deps.bookingsRouter);
   }
 
   app.use((_req, _res, next) => {
@@ -116,6 +124,19 @@ export function createConfiguredApp(options: {
     requireAdmin,
   );
 
+  const bookingsRepository = new PrismaBookingsRepository(options.prisma);
+  const bookingLifecycle = new BookingLifecycle();
+  const bookingsService = new BookingsService(
+    bookingsRepository,
+    inventoryService,
+    bookingLifecycle,
+    authz,
+    options.clock,
+    eventBus,
+    (fn) => options.prisma.$transaction((tx) => fn(tx)),
+  );
+  const bookingsRouter = createBookingsRouter(bookingsService, authenticate);
+
   return createApp({
     clock: options.clock,
     logger: options.logger,
@@ -123,5 +144,6 @@ export function createConfiguredApp(options: {
     corsOrigin: options.env.CORS_ORIGIN,
     authRouter,
     eventsRouter,
+    bookingsRouter,
   });
 }
