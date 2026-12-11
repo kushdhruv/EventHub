@@ -1,5 +1,8 @@
+import { Plus, QrCode, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Dialog } from '../components/ui/Dialog';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
+import { invalidateCachePrefix } from '../lib/query-cache';
 import type {
   CreateEventPayload,
   EventDto,
@@ -104,6 +107,7 @@ export function AdminPage({
       setVenue('');
       setCategory('');
       setStartsAt('');
+      invalidateCachePrefix('events:');
       setNotice('Event created successfully.');
       await load();
     } catch (err) {
@@ -115,11 +119,21 @@ export function AdminPage({
     setError(null);
     setNotice(null);
     const amount = Number(seatAdditions[eventId] ?? '10');
+    const previous = events;
+    setEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === eventId
+          ? { ...ev, seatsAvailable: ev.seatsAvailable + amount }
+          : ev,
+      ),
+    );
     try {
       await onAddInventory(eventId, amount);
+      invalidateCachePrefix('events:');
       setNotice(`Added ${amount} seat(s).`);
-      await load();
+      void load();
     } catch (err) {
+      setEvents(previous);
       setError(err instanceof Error ? err.message : 'Failed to add seats');
     }
   }
@@ -129,8 +143,9 @@ export function AdminPage({
     setNotice(null);
     try {
       await onDeleteEvent(eventId);
+      invalidateCachePrefix('events:');
+      setEvents((prev) => prev.filter((ev) => ev.id !== eventId));
       setNotice('Event deleted.');
-      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete event');
     }
@@ -146,6 +161,7 @@ export function AdminPage({
         venue: editVenue,
         priceMinor: majorToMinor(Number(editPriceMajor), editing.currencyCode),
       });
+      invalidateCachePrefix('events:');
       setEditing(null);
       setNotice('Event metadata updated.');
       await load();
@@ -199,16 +215,18 @@ export function AdminPage({
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-900">Admin Event Dashboard</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Create events, update metadata, and manage ticket inventory.
+        <h1 className="text-2xl font-bold tracking-tight text-stone-950">
+          Admin Event Dashboard
+        </h1>
+        <p className="mt-1 text-sm text-stone-600">
+          Manage events, ticket inventory, QR gate validation, and financial sweeps.
         </p>
       </div>
 
       {notice && (
         <div
           role="status"
-          className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          className="mb-4 rounded-lg border border-emerald-200 bg-white px-4 py-3 text-sm text-stone-900"
         >
           {notice}
         </div>
@@ -217,7 +235,7 @@ export function AdminPage({
       {error && (
         <div
           role="alert"
-          className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {error}
         </div>
@@ -225,14 +243,14 @@ export function AdminPage({
 
       <section
         aria-labelledby="create-event-heading"
-        className="mb-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+        className="mb-8 rounded-xl border border-stone-200 bg-white p-5"
       >
-        <h2 id="create-event-heading" className="text-lg font-semibold text-slate-900">
+        <h2 id="create-event-heading" className="text-base font-semibold text-stone-950">
           Create New Event
         </h2>
         <form onSubmit={handleCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label htmlFor="ev-code" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-code" className="block text-xs font-medium text-stone-700">
               Event code
             </label>
             <input
@@ -241,11 +259,11 @@ export function AdminPage({
               required
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 font-mono text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-name" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-name" className="block text-xs font-medium text-stone-700">
               Event name
             </label>
             <input
@@ -254,11 +272,11 @@ export function AdminPage({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-venue" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-venue" className="block text-xs font-medium text-stone-700">
               Venue
             </label>
             <input
@@ -267,11 +285,11 @@ export function AdminPage({
               required
               value={venue}
               onChange={(e) => setVenue(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-category" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-category" className="block text-xs font-medium text-stone-700">
               Category
             </label>
             <input
@@ -280,11 +298,11 @@ export function AdminPage({
               required
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-starts" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-starts" className="block text-xs font-medium text-stone-700">
               Start date &amp; time
             </label>
             <input
@@ -293,11 +311,11 @@ export function AdminPage({
               required
               value={startsAt}
               onChange={(e) => setStartsAt(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-price" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-price" className="block text-xs font-medium text-stone-700">
               Price (INR)
             </label>
             <input
@@ -308,11 +326,11 @@ export function AdminPage({
               required
               value={priceMajor}
               onChange={(e) => setPriceMajor(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 font-mono text-sm"
             />
           </div>
           <div>
-            <label htmlFor="ev-seats" className="block text-xs font-medium text-slate-700">
+            <label htmlFor="ev-seats" className="block text-xs font-medium text-stone-700">
               Initial seats
             </label>
             <input
@@ -322,42 +340,47 @@ export function AdminPage({
               required
               value={seatsAvailable}
               onChange={(e) => setSeatsAvailable(e.target.value)}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-1.5 font-mono text-sm"
             />
           </div>
           <div className="flex items-end">
             <button
               type="submit"
-              className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A4637]"
             >
+              <Plus className="h-4 w-4" />
               Create event
             </button>
           </div>
         </form>
       </section>
 
-      <section aria-labelledby="manage-events-heading" className="space-y-4">
-        <h2 id="manage-events-heading" className="text-lg font-semibold text-slate-900">
+      <section aria-labelledby="manage-events-heading" className="space-y-3">
+        <h2 id="manage-events-heading" className="text-base font-semibold text-stone-950">
           Managed Events
         </h2>
         {loading ? (
-          <p className="text-sm text-slate-600">Loading events...</p>
+          <p className="text-sm text-stone-600">Loading events...</p>
         ) : (
           events.map((ev) => (
             <article
               key={ev.id}
-              className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between"
+              className="flex flex-col gap-4 rounded-xl border border-stone-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between"
             >
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-semibold text-slate-900">{ev.name}</h3>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
+                  <h3 className="font-semibold text-stone-950">{ev.name}</h3>
+                  <span className="rounded border border-stone-200 bg-stone-50 px-2 py-0.5 font-mono text-xs text-stone-600">
                     {ev.code}
                   </span>
                 </div>
-                <p className="mt-1 text-sm text-slate-600">
-                  {ev.venue} &middot; {formatMinorMoney(ev.priceMinor, ev.currencyCode)} &middot;{' '}
-                  <span className="font-medium text-slate-900">
+                <p className="mt-1 text-sm text-stone-600">
+                  {ev.venue} &middot;{' '}
+                  <span className="font-mono">
+                    {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
+                  </span>{' '}
+                  &middot;{' '}
+                  <span className="font-mono font-semibold text-stone-950">
                     {ev.seatsAvailable} seats available
                   </span>
                 </p>
@@ -378,12 +401,12 @@ export function AdminPage({
                       [ev.id]: e.target.value,
                     }))
                   }
-                  className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  className="w-20 rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
                 />
                 <button
                   type="button"
-                  onClick={() => handleAddSeats(ev.id)}
-                  className="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                  onClick={() => void handleAddSeats(ev.id)}
+                  className="rounded-lg border border-stone-900 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 hover:bg-stone-100"
                 >
                   Add seats
                 </button>
@@ -395,15 +418,16 @@ export function AdminPage({
                     setEditVenue(ev.venue);
                     setEditPriceMajor(String(ev.priceMinor / 100));
                   }}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
                 >
                   Edit
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(ev.id)}
-                  className="rounded-lg border border-rose-300 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                  onClick={() => void handleDelete(ev.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
                 >
+                  <Trash2 className="h-3.5 w-3.5" />
                   Delete
                 </button>
               </div>
@@ -418,15 +442,19 @@ export function AdminPage({
           className="mt-8 grid gap-6 lg:grid-cols-2"
         >
           {onVerifyTicket && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 id="ops-heading" className="text-lg font-semibold text-slate-900">
+            <div className="rounded-xl border border-stone-200 bg-white p-5">
+              <h2
+                id="ops-heading"
+                className="flex items-center gap-2 text-base font-semibold text-stone-950"
+              >
+                <QrCode className="h-4 w-4 text-[#0E5A47]" />
                 QR Ticket Gate Scanner
               </h2>
               <form onSubmit={handleVerifyQr} className="mt-3 space-y-3">
                 <div>
                   <label
                     htmlFor="qr-token-input"
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-stone-700"
                   >
                     QR ticket token
                   </label>
@@ -434,21 +462,25 @@ export function AdminPage({
                     id="qr-token-input"
                     type="text"
                     required
+                    placeholder="Paste signed QR payload token"
                     value={qrInput}
                     onChange={(e) => setQrInput(e.target.value)}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                  className="rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A4637]"
                 >
                   Verify &amp; redeem
                 </button>
               </form>
               {verifiedTicket && (
-                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-                  Ticket <span className="font-mono font-bold">{verifiedTicket.uniqueTicketCode}</span>{' '}
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-[#ECF5F2] p-3 text-xs text-stone-900">
+                  Ticket{' '}
+                  <span className="font-mono font-bold">
+                    {verifiedTicket.uniqueTicketCode}
+                  </span>{' '}
                   redeemed ({verifiedTicket.ticketStatus}).
                 </div>
               )}
@@ -456,19 +488,20 @@ export function AdminPage({
           )}
 
           {(onReconcilePayments || onRunBackgroundJobs) && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-lg font-semibold text-slate-900">
+            <div className="rounded-xl border border-stone-200 bg-white p-5">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-stone-950">
+                <RefreshCw className="h-4 w-4 text-[#0E5A47]" />
                 Platform Operations
               </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Manually trigger provider reconciliation or reservation/outbox sweeps.
+              <p className="mt-1 text-sm text-stone-600">
+                Trigger payment/refund reconciliation or reservation/outbox sweeps on demand.
               </p>
               <div className="mt-4 flex flex-wrap gap-3">
                 {onReconcilePayments && (
                   <button
                     type="button"
                     onClick={() => void handleReconcile()}
-                    className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+                    className="rounded-lg border border-stone-900 bg-white px-4 py-2 text-sm font-semibold text-stone-900 hover:bg-stone-100"
                   >
                     Reconcile payments
                   </button>
@@ -477,7 +510,7 @@ export function AdminPage({
                   <button
                     type="button"
                     onClick={() => void handleRunJobs()}
-                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                   >
                     Run expiry &amp; outbox sweep
                   </button>
@@ -488,78 +521,73 @@ export function AdminPage({
         </section>
       )}
 
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-event-title"
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
-          >
-            <h2 id="edit-event-title" className="text-lg font-bold text-slate-900">
-              Edit {editing.code}
-            </h2>
-            <form onSubmit={handleSaveEdit} className="mt-4 space-y-4">
-              <div>
-                <label htmlFor="edit-name" className="block text-sm font-medium text-slate-700">
-                  Name
-                </label>
-                <input
-                  id="edit-name"
-                  type="text"
-                  required
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-venue" className="block text-sm font-medium text-slate-700">
-                  Venue
-                </label>
-                <input
-                  id="edit-venue"
-                  type="text"
-                  required
-                  value={editVenue}
-                  onChange={(e) => setEditVenue(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label htmlFor="edit-price" className="block text-sm font-medium text-slate-700">
-                  Price ({editing.currencyCode})
-                </label>
-                <input
-                  id="edit-price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  required
-                  value={editPriceMajor}
-                  onChange={(e) => setEditPriceMajor(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setEditing(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
-                >
-                  Save changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Dialog
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        titleId="edit-event-title"
+        title={editing ? `Edit ${editing.code}` : 'Edit event'}
+      >
+        {editing && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <div>
+              <label htmlFor="edit-name" className="block text-sm font-medium text-stone-800">
+                Name
+              </label>
+              <input
+                id="edit-name"
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-venue" className="block text-sm font-medium text-stone-800">
+                Venue
+              </label>
+              <input
+                id="edit-venue"
+                type="text"
+                required
+                value={editVenue}
+                onChange={(e) => setEditVenue(e.target.value)}
+                className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-price" className="block text-sm font-medium text-stone-800">
+                Price ({editing.currencyCode})
+              </label>
+              <input
+                id="edit-price"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={editPriceMajor}
+                onChange={(e) => setEditPriceMajor(e.target.value)}
+                className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A4637]"
+              >
+                Save changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Dialog>
     </main>
   );
 }

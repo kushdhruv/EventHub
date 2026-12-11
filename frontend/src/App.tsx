@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { apiClient } from './lib/api';
+import { clearQueryCache } from './lib/query-cache';
 import type { UserDto } from './lib/types';
 import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
@@ -22,6 +23,7 @@ export function App() {
 
   const handleLogout = useCallback(() => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    clearQueryCache();
     setToken(null);
     setUser(null);
   }, []);
@@ -88,7 +90,7 @@ export function App() {
 
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-slate-50">
+      <div className="min-h-screen bg-[#FAF9F6] text-stone-950">
         <Navbar user={user} onLogout={handleLogout} />
         <Routes>
           <Route
