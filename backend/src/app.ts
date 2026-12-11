@@ -5,19 +5,24 @@ import type { PrismaClient } from '@prisma/client';
 import type { EnvConfig } from './config/env';
 import { checkDatabaseHealth } from './database/prisma';
 import { errorHandlerMiddleware } from './middleware/error-handler';
+import { createRateLimiter } from './middleware/rate-limit';
 import { requestIdMiddleware } from './middleware/request-id';
 import { BookingLifecycle } from './modules/bookings/booking-lifecycle';
 import { PrismaBookingPaymentCoordinator } from './modules/bookings/booking-payment-coordinator';
 import { PrismaBookingsRepository } from './modules/bookings/bookings.repository';
 import { createBookingsRouter } from './modules/bookings/bookings.routes';
 import { BookingsService } from './modules/bookings/bookings.service';
+import { ReservationExpiryService } from './modules/bookings/reservation-expiry.service';
 import { createEventsRouter } from './modules/events/events.routes';
 import { PrismaEventsRepository } from './modules/events/events.repository';
 import { EventsService } from './modules/events/events.service';
 import { createAuthMiddleware } from './modules/identity/auth.middleware';
 import { createIdentityRouter } from './modules/identity/identity.routes';
 import { IdentityService } from './modules/identity/identity.service';
-import { BcryptPasswordHasher } from './modules/identity/password-hasher';
+import {
+  Argon2PasswordHasher,
+  BcryptPasswordHasher,
+} from './modules/identity/password-hasher';
 import {
   JwtTokenService,
   parseDurationSeconds,
@@ -58,7 +63,9 @@ import {
   type DomainEventPublisher,
 } from './shared/events/domain-event';
 import { PrismaOutboxRepository } from './shared/events/outbox.repository';
+import { OutboxWorkerService } from './shared/events/outbox-worker.service';
 import type { AppLogger } from './shared/logging/logger';
+import { BackgroundWorkerRunner } from './worker/background-worker';
 
 export interface AppDependencies {
   clock: Clock;
@@ -75,6 +82,9 @@ export interface AppDependencies {
   notificationsRouter?: Router;
   webhooksRouter?: Router;
   adminPaymentsRouter?: Router;
+  adminJobsRouter?: Router;
+  authRateLimiter?: express.RequestHandler;
+  webhookRateLimiter?: express.RequestHandler;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -100,7 +110,11 @@ export function createApp(deps: AppDependencies): Express {
   app.get('/health', createHealthHandler(deps.clock, deps.checkDatabase));
 
   if (deps.authRouter) {
-    app.use('/api/auth', deps.authRouter);
+    if (deps.authRateLimiter) {
+      app.use('/api/auth', deps.authRateLimiter, deps.authRouter);
+    } else {
+      app.use('/api/auth', deps.authRouter);
+    }
   }
   if (deps.eventsRouter) {
     app.use('/api/events', deps.eventsRouter);
@@ -124,10 +138,17 @@ export function createApp(deps: AppDependencies): Express {
     app.use('/api/notifications', deps.notificationsRouter);
   }
   if (deps.webhooksRouter) {
-    app.use('/api/webhooks/payments', deps.webhooksRouter);
+    if (deps.webhookRateLimiter) {
+      app.use('/api/webhooks/payments', deps.webhookRateLimiter, deps.webhooksRouter);
+    } else {
+      app.use('/api/webhooks/payments', deps.webhooksRouter);
+    }
   }
   if (deps.adminPaymentsRouter) {
     app.use('/api/admin/payments', deps.adminPaymentsRouter);
+  }
+  if (deps.adminJobsRouter) {
+    app.use('/api/admin/jobs', deps.adminJobsRouter);
   }
 
   app.use((_req, _res, next) => {
@@ -139,7 +160,7 @@ export function createApp(deps: AppDependencies): Express {
   return app;
 }
 
-export function createConfiguredApp(options: {
+export function createConfiguredRuntime(options: {
   prisma: PrismaClient;
   env: EnvConfig;
   clock: Clock;
@@ -147,16 +168,17 @@ export function createConfiguredApp(options: {
   eventBus?: DomainEventPublisher;
   paymentProvider?: PaymentProviderAdapter;
   notificationProvider?: NotificationProviderAdapter;
-}): Express {
+}): { app: Express; worker: BackgroundWorkerRunner } {
   const authz = new AuthorizationService();
   const eventBus = options.eventBus ?? new InMemoryDomainEventBus();
   const outboxRepository = new PrismaOutboxRepository(options.prisma);
 
   const usersRepository = new PrismaUsersRepository(options.prisma);
   const usersService = new UsersService(usersRepository);
-  const passwordHasher = new BcryptPasswordHasher(
-    options.env.NODE_ENV === 'test' ? 4 : 10,
-  );
+  const passwordHasher =
+    options.env.NODE_ENV === 'test'
+      ? new BcryptPasswordHasher(4)
+      : new Argon2PasswordHasher();
   const tokenService = new JwtTokenService(
     options.env.JWT_SECRET,
     parseDurationSeconds(options.env.JWT_EXPIRES_IN),
@@ -188,7 +210,6 @@ export function createConfiguredApp(options: {
     requireAdmin,
   );
 
-  // Ticketing & booking coordinator wiring
   const qrTokenService = new QrTokenService(options.env.QR_SIGNING_SECRET);
   const ticketingRepository = new PrismaTicketingRepository(options.prisma);
   const baseCoordinator = new PrismaBookingPaymentCoordinator(options.prisma);
@@ -260,6 +281,33 @@ export function createConfiguredApp(options: {
     options.clock,
   );
 
+  const expiryService = new ReservationExpiryService(
+    options.prisma,
+    inventoryService,
+    options.clock,
+    eventBus,
+  );
+  const outboxWorker = new OutboxWorkerService(outboxRepository, options.clock, {
+    'booking.confirmed': (evt) => notificationsService.handleOutboxEvent(evt),
+    'booking.cancelled': (evt) => notificationsService.handleOutboxEvent(evt),
+  });
+  const worker = new BackgroundWorkerRunner(
+    expiryService,
+    outboxWorker,
+    options.logger,
+    options.env.WORKER_POLL_INTERVAL_MS,
+  );
+
+  const adminJobsRouter = express.Router();
+  adminJobsRouter.post('/run', authenticate, requireAdmin, async (_req, res, next) => {
+    try {
+      const report = await worker.runOnce();
+      res.status(200).json(report);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   const paymentsRouter = createPaymentsRouter(paymentsService, authenticate);
   const refundsRouter = createRefundsRouter(refundsService, authenticate);
   const bookingTicketsRouter = createBookingTicketsRouter(
@@ -283,7 +331,18 @@ export function createConfiguredApp(options: {
     requireAdmin,
   );
 
-  return createApp({
+  const authRateLimiter = createRateLimiter({
+    clock: options.clock,
+    windowMs: options.env.AUTH_RATE_LIMIT_WINDOW_MS,
+    maxRequests: options.env.AUTH_RATE_LIMIT_MAX,
+  });
+  const webhookRateLimiter = createRateLimiter({
+    clock: options.clock,
+    windowMs: options.env.AUTH_RATE_LIMIT_WINDOW_MS,
+    maxRequests: options.env.WEBHOOK_RATE_LIMIT_MAX,
+  });
+
+  const app = createApp({
     clock: options.clock,
     logger: options.logger,
     checkDatabase: () => checkDatabaseHealth(options.prisma),
@@ -298,5 +357,22 @@ export function createConfiguredApp(options: {
     notificationsRouter,
     webhooksRouter,
     adminPaymentsRouter,
+    adminJobsRouter,
+    authRateLimiter,
+    webhookRateLimiter,
   });
+
+  return { app, worker };
+}
+
+export function createConfiguredApp(options: {
+  prisma: PrismaClient;
+  env: EnvConfig;
+  clock: Clock;
+  logger: AppLogger;
+  eventBus?: DomainEventPublisher;
+  paymentProvider?: PaymentProviderAdapter;
+  notificationProvider?: NotificationProviderAdapter;
+}): Express {
+  return createConfiguredRuntime(options).app;
 }

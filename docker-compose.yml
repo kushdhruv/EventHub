@@ -27,11 +27,14 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-eventhub}:${POSTGRES_PASSWORD:-eventhub_password}@postgres:5432/${POSTGRES_DB:-eventhub}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-eventhub}:${POSTGRES_PASSWORD:-eventhub_password}@postgres:5432/${POSTGRES_DB:-eventhub}?schema=public&connection_limit=20&pool_timeout=15
       JWT_SECRET: ${JWT_SECRET:-replace-with-at-least-32-character-secret-key}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      ENABLE_BACKGROUND_WORKER: ${ENABLE_BACKGROUND_WORKER:-true}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-5000}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-100}
     ports:
       - '4000:4000'
     command: sh -c "npx prisma migrate deploy && node dist/server.js"

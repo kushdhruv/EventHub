@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createConfiguredApp } from './app';
+import { createConfiguredRuntime } from './app';
 import { parseEnv } from './config/env';
 import { createPrismaClient } from './database/prisma';
 import { SystemClock } from './shared/clock/clock';
@@ -11,12 +11,16 @@ async function bootstrap(): Promise<void> {
   const clock = new SystemClock();
   const prisma = createPrismaClient(env.DATABASE_URL);
 
-  const app = createConfiguredApp({
+  const { app, worker } = createConfiguredRuntime({
     prisma,
     env,
     clock,
     logger,
   });
+
+  if (env.ENABLE_BACKGROUND_WORKER) {
+    worker.start();
+  }
 
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, 'EventHub backend listening');
@@ -24,6 +28,7 @@ async function bootstrap(): Promise<void> {
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'Shutting down EventHub backend');
+    await worker.stop();
     server.close(async () => {
       await prisma.$disconnect();
       process.exit(0);

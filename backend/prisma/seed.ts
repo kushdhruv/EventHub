@@ -1,15 +1,16 @@
 import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcryptjs';
+import { Argon2PasswordHasher } from '../src/modules/identity/password-hasher';
 
 const prisma = new PrismaClient();
+const hasher = new Argon2PasswordHasher();
 
 async function main(): Promise<void> {
-  const adminPasswordHash = await bcrypt.hash('Admin@12345', 10);
-  const userPasswordHash = await bcrypt.hash('User@12345', 10);
+  const adminPasswordHash = await hasher.hash('Admin@12345');
+  const userPasswordHash = await hasher.hash('User@12345');
 
   const admin = await prisma.user.upsert({
     where: { email: 'admin@eventhub.local' },
-    update: {},
+    update: { passwordHash: adminPasswordHash },
     create: {
       name: 'EventHub Admin',
       email: 'admin@eventhub.local',
@@ -20,7 +21,7 @@ async function main(): Promise<void> {
 
   await prisma.user.upsert({
     where: { email: 'user@eventhub.local' },
-    update: {},
+    update: { passwordHash: userPasswordHash },
     create: {
       name: 'Demo Attendee',
       email: 'user@eventhub.local',

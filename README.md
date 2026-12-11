@@ -138,6 +138,7 @@ npm run build
 | `GET` | `/api/bookings/:id/refunds` | Bearer JWT + Owner/Admin | List refund records for booking |
 | `POST` | `/api/webhooks/payments/:provider` | HMAC Signature | Process signed `payment.*` / `refund.*` webhooks with duplicate protection |
 | `POST` | `/api/admin/payments/reconcile` | `ADMIN` (DB-verified) | Reconcile pending payments and refunds against provider status |
+| `POST` | `/api/admin/jobs/run` | `ADMIN` (DB-verified) | Manually trigger immediate reservation expiry and outbox sweep |
 | `GET` | `/api/bookings/:id/tickets` | Bearer JWT + Owner/Admin | List individually issued tickets (`uniqueTicketCode`, signed QR token) |
 | `POST` | `/api/tickets/verify` | `ADMIN` (DB-verified) | Verify HMAC QR payload and atomically mark ticket `USED` |
 | `GET` | `/api/notifications` | Bearer JWT | List caller's email/SMS notification delivery history |
@@ -158,24 +159,28 @@ npm run build
 
 ## Verified Test & Coverage Report
 
-- **Backend (`vitest run --coverage` against PostgreSQL 16):**
-  - **27 test files passed, 77 tests passed** (Stage 1 + Stage 2 M9–M10 + Stage 3 M11 Unit, PostgreSQL Integration, Load/Concurrency, and Hardening suites).
-  - **Overall Backend Line/Statement Coverage:** **92.27%** (target: ≥ 90%), **Branch:** **81.92%**, **Function:** **98.68%**.
+- **Backend (`vitest run --coverage` against isolated `eventhub_test` PostgreSQL 16 DB):**
+  - **29 test files passed, 81 tests passed** (Stage 1 + Stage 2 M9–M10 + Stage 3 M11 + Hardening Unit, Integration, Load/Concurrency suites).
+  - **Overall Backend Line/Statement Coverage:** **91.62%** (target: ≥ 90%), **Branch:** **81.25%**, **Function:** **97.07%**.
     - `bookings` module: `97.25%` (`booking-payment-coordinator.ts`: `100%`)
     - `ticketing` module: `95.5%`
     - `shared/events` (domain events & outbox): `96.09%`
     - `events.service.ts`: `95.76%`
-    - `identity.service.ts`: `93.75%`
+    - `identity` module (Argon2id + bcrypt compatibility): `93.33%`
     - `inventory.service.ts`: `98.93%`
     - `notifications` module: `88.94%`
     - `payments` module: `88.65%`
     - `refunds` module: `82.4%`
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
-  - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**.
+  - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**; 15 concurrent duplicate payment initiations and 10 duplicate refund requests each produced **1** record with zero `500` errors.
 - **Frontend (`vitest run` + `vite build`):**
-  - **6 test files passed, 7 tests passed** (Vitest + React Testing Library + jsdom).
-- **Docker Compose & Browser E2E:**
-  - Verified full containerized build (`postgres:16-alpine`, `node:22-alpine` backend, `nginx:1.27-alpine` frontend), live `/health` (`200 ok`), seeded PostgreSQL login, booking creation, booking history, and Admin dashboard via Playwright.
+  - **7 test files passed, 11 tests passed** (Vitest + React Testing Library + jsdom).
+- **Live Docker Load Benchmark (`p50` / `p90` / `p99` after Argon2id, `pg_trgm`, pool tuning, background worker):**
+  - `GET /api/events` (`c=25`, `n=200`): **234.17 RPS**, p50 `90.67 ms`, p90 `155.92 ms`, p99 `225.42 ms` (`200/200` `200 OK`)
+  - `POST /api/auth/login` (`c=10`, `n=40`): **86.84 RPS**, p50 `97.53 ms`, p90 `137.37 ms`, p99 `171.73 ms` (`40/40` `200 OK`)
+  - `POST /api/bookings` (`c=50`, `n=150`, 20 seats): **155.55 RPS**, p50 `188.42 ms`, p90 `628.75 ms`, p99 `887.96 ms` (`20` `201`, `130` `409`, `0` seats left)
+  - `POST /api/tickets/verify` (`c=30`, `n=30`, 10 QRs × 3 race): **221.01 RPS**, p50 `98.58 ms`, p90 `117.52 ms`, p99 `121.71 ms` (`10` `200`, `20` `409`)
+  - Background worker drained **120/120 `outbox_events`** to `PUBLISHED` and **120/120 `notifications`** to `SENT`.
 
 ---
 

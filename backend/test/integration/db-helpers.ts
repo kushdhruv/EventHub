@@ -5,7 +5,7 @@ import { createPrismaClient } from '../../src/database/prisma';
 export function getTestDatabaseUrl(): string {
   return (
     process.env.DATABASE_URL ??
-    'postgresql://eventhub:eventhub_password@localhost:5433/eventhub?schema=public'
+    'postgresql://eventhub:eventhub_password@localhost:5433/eventhub_test?schema=public'
   );
 }
 
@@ -22,6 +22,11 @@ export function getTestEnv(): EnvConfig {
     RESERVATION_TTL_SECONDS: 900,
     PAYMENT_WEBHOOK_SECRET: 'integration-test-webhook-secret',
     QR_SIGNING_SECRET: 'integration-test-qr-signing-secret',
+    ENABLE_BACKGROUND_WORKER: false,
+    WORKER_POLL_INTERVAL_MS: 5000,
+    AUTH_RATE_LIMIT_MAX: 10_000,
+    AUTH_RATE_LIMIT_WINDOW_MS: 60_000,
+    WEBHOOK_RATE_LIMIT_MAX: 10_000,
   };
 }
 

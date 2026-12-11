@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",
+    "argon2": "^0.45.2",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

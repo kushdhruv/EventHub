@@ -21,6 +21,14 @@ const envSchema = z.object({
     .string()
     .min(16, 'QR_SIGNING_SECRET must be at least 16 characters long')
     .default('dev-qr-signing-secret-change-in-production'),
+  ENABLE_BACKGROUND_WORKER: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(300_000).default(5000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100_000).default(100),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3_600_000).default(60_000),
+  WEBHOOK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100_000).default(300),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
