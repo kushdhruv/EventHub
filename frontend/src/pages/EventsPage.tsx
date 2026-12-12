@@ -5,6 +5,7 @@ import {
   MapPin,
   Minus,
   Music,
+  Palette,
   Plus,
   Search,
   SlidersHorizontal,
@@ -45,9 +46,10 @@ interface EventsPageProps {
 
 const QUICK_CATEGORIES = [
   { label: 'All Events', value: '', icon: Sparkles },
-  { label: 'Technology', value: 'Technology', icon: Laptop },
   { label: 'Music', value: 'Music', icon: Music },
+  { label: 'Technology', value: 'Technology', icon: Laptop },
   { label: 'Workshop', value: 'Workshop', icon: Wrench },
+  { label: 'Art & Culture', value: 'Art & Culture', icon: Palette },
 ];
 
 function formatDateBadge(iso: string) {
@@ -466,6 +468,11 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                     <h2 className="text-lg font-bold tracking-tight text-stone-950">
                       {ev.name}
                     </h2>
+                    {ev.description && (
+                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-stone-600">
+                        {ev.description}
+                      </p>
+                    )}
 
                     <div className="mt-2.5 space-y-1.5 text-sm text-stone-600">
                       <p className="flex items-center gap-1.5">
@@ -567,6 +574,12 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                 className="h-28 w-full object-cover"
               />
             </div>
+
+            {selectedEvent.description && (
+              <p className="mb-4 text-sm leading-relaxed text-stone-600">
+                {selectedEvent.description}
+              </p>
+            )}
 
             {bookingError && (
               <div

@@ -22,6 +22,7 @@ export interface EventDto {
   id: string;
   code: string;
   name: string;
+  description?: string | null;
   venue: string;
   category: string;
   startsAt: string;
@@ -125,6 +126,7 @@ export interface SearchEventsParams {
 export interface CreateEventPayload {
   code: string;
   name: string;
+  description?: string | null;
   venue: string;
   category: string;
   startsAt: string;
@@ -135,6 +137,7 @@ export interface CreateEventPayload {
 
 export interface UpdateEventPayload {
   name?: string;
+  description?: string | null;
   venue?: string;
   category?: string;
   startsAt?: string;

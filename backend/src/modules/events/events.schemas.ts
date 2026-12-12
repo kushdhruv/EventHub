@@ -23,6 +23,12 @@ export const createEventSchema = z
       .trim()
       .min(2, 'Event name must be at least 2 characters')
       .max(200, 'Event name must not exceed 200 characters'),
+    description: z
+      .string()
+      .trim()
+      .max(1000, 'Description must not exceed 1000 characters')
+      .optional()
+      .nullable(),
     venue: z
       .string()
       .trim()
@@ -44,6 +50,7 @@ export const createEventSchema = z
 export const updateEventSchema = z
   .object({
     name: z.string().trim().min(2).max(200).optional(),
+    description: z.string().trim().max(1000).optional().nullable(),
     venue: z.string().trim().min(2).max(200).optional(),
     category: z.string().trim().min(2).max(100).optional(),
     startsAt: z.coerce.date().optional(),

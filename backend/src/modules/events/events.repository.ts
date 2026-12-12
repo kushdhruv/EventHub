@@ -6,6 +6,7 @@ export interface EventRecord {
   id: string;
   code: string;
   name: string;
+  description: string | null;
   venue: string;
   category: string;
   startsAt: Date;
@@ -21,6 +22,7 @@ export interface EventRecord {
 export interface CreateEventData {
   code: string;
   name: string;
+  description?: string | null;
   venue: string;
   category: string;
   startsAt: Date;
@@ -32,6 +34,7 @@ export interface CreateEventData {
 
 export interface UpdateEventData {
   name?: string;
+  description?: string | null;
   venue?: string;
   category?: string;
   startsAt?: Date;
@@ -153,6 +156,7 @@ export class PrismaEventsRepository implements EventsRepository {
       andConditions.push({
         OR: [
           { name: { contains: criteria.q, mode: 'insensitive' } },
+          { description: { contains: criteria.q, mode: 'insensitive' } },
           { venue: { contains: criteria.q, mode: 'insensitive' } },
           { code: { contains: criteria.q, mode: 'insensitive' } },
         ],

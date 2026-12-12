@@ -14,6 +14,7 @@ class InMemoryEventsRepository implements EventsRepository {
   async create(data: {
     code: string;
     name: string;
+    description?: string | null;
     venue: string;
     category: string;
     startsAt: Date;
@@ -29,6 +30,7 @@ class InMemoryEventsRepository implements EventsRepository {
     const event: EventRecord = {
       id: `ev-${this.events.length + 1}`,
       ...data,
+      description: data.description ?? null,
       createdAt: now,
       updatedAt: now,
       archivedAt: null,

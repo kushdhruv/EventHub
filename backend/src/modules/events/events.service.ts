@@ -62,6 +62,7 @@ export class EventsService {
     const created = await this.eventsRepository.create({
       code: normalizedCode,
       name: input.name.trim(),
+      description: input.description ? input.description.trim() : null,
       venue: input.venue.trim(),
       category: input.category.trim(),
       startsAt: input.startsAt,
@@ -170,6 +171,9 @@ export class EventsService {
 
     const patch: UpdateEventData = {
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.description !== undefined
+        ? { description: input.description ? input.description.trim() : null }
+        : {}),
       ...(input.venue !== undefined ? { venue: input.venue.trim() } : {}),
       ...(input.category !== undefined ? { category: input.category.trim() } : {}),
       ...(input.startsAt !== undefined ? { startsAt: input.startsAt } : {}),
