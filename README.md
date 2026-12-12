@@ -2,7 +2,7 @@
 
 EventHub is a modular-monolith event discovery and ticket booking platform built with **Node.js, TypeScript, Express, PostgreSQL, Prisma, React, Vite, and Tailwind CSS** using strict **Test-Driven Development (Red → Green → Refactor)**.
 
-Stage 1 (Assessment Core, M1–M8) delivers reliable authentication, event management, search/filtering, general-admission inventory protection, transactional ticket booking, idempotency, booking history, and atomic cancellation while establishing clean architectural boundaries for future payments, refunds, digital QR tickets, notifications, seat maps, waitlists, multi-tenant organizers, and multi-currency support.
+Stage 1–3 deliver authentication, event discovery & management, concurrency-safe bookings, temporary seat holds, payment lifecycles & webhooks, idempotent refunds, signed QR passes, and outbox-backed notifications while maintaining clean modular boundaries for future expansion.
 
 ---
 
@@ -13,7 +13,7 @@ Stage 1 (Assessment Core, M1–M8) delivers reliable authentication, event manag
 ```mermaid
 flowchart TD
     UI["React + Vite + Tailwind Frontend"] -->|HTTP / Bearer JWT + Idempotency-Key| API["Express API & Middleware"]
-    API --> Identity["Identity Module (Auth, JWT, Bcrypt)"]
+    API --> Identity["Identity Module (Auth, JWT, Argon2id)"]
     API --> Events["Events Module (CRUD, Search, Filters)"]
     API --> Bookings["Bookings Module (Lifecycle, Idempotency)"]
     Identity --> Users["Users Module (Repository)"]
@@ -113,12 +113,12 @@ npm run build
 
 ---
 
-## API Reference (Stage 1)
+## API Reference
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Public | Database & clock readiness check |
-| `POST` | `/api/auth/register` | Public | Register `USER` account (normalized email, bcrypt hash, 1h JWT) |
+| `POST` | `/api/auth/register` | Public | Register `USER` account (normalized email, Argon2id hash, 1h JWT) |
 | `POST` | `/api/auth/login` | Public | Authenticate user & issue 1h JWT |
 | `GET` | `/api/auth/me` | Bearer JWT | Return authenticated user profile |
 | `GET` | `/api/events` | Bearer JWT | Search/filter/sort/paginate upcoming events |
@@ -174,7 +174,7 @@ npm run build
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
   - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**; 15 concurrent duplicate payment initiations and 10 duplicate refund requests each produced **1** record with zero `500` errors.
 - **Frontend (`vitest run` + `vite build`):**
-  - **7 test files passed, 11 tests passed** (Vitest + React Testing Library + jsdom).
+  - **8 test files passed, 13 tests passed** (Vitest + React Testing Library + jsdom).
 - **Live Docker Load Benchmark (`p50` / `p90` / `p99` after Argon2id, `pg_trgm`, pool tuning, background worker):**
   - `GET /api/events` (`c=25`, `n=200`): **234.17 RPS**, p50 `90.67 ms`, p90 `155.92 ms`, p99 `225.42 ms` (`200/200` `200 OK`)
   - `POST /api/auth/login` (`c=10`, `n=40`): **86.84 RPS**, p50 `97.53 ms`, p90 `137.37 ms`, p99 `171.73 ms` (`40/40` `200 OK`)

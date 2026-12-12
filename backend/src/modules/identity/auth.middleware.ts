@@ -4,6 +4,12 @@ import type { AuthSubject } from '../../shared/authorization/policy';
 import type { IdentityService } from './identity.service';
 import type { TokenService } from './token-service';
 
+export type AuthMiddleware = (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => Promise<void>;
+
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {

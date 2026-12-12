@@ -1,11 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import type { AuthMiddleware } from '../identity/auth.middleware';
 import type { NotificationsService } from './notifications.service';
-
-type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => Promise<void>;
 
 export function createNotificationsRouter(
   notificationsService: NotificationsService,

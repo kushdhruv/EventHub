@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Dialog } from '../components/ui/Dialog';
+import { StatusBanner } from '../components/ui/StatusBanner';
 import { getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import {
@@ -244,23 +245,7 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
         )}
       </div>
 
-      {notice && (
-        <div
-          role="status"
-          className="mb-5 rounded-xl border border-emerald-200 bg-[#ECF5F2] px-4 py-3 text-sm font-medium text-[#0E5A47]"
-        >
-          {notice}
-        </div>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          {error}
-        </div>
-      )}
+      <StatusBanner notice={notice} error={error} />
 
       <section aria-label="Search and filter events" className="mb-6 space-y-3">
         <div className="flex flex-wrap gap-2">

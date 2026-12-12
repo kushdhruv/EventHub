@@ -1,12 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import type { AuthMiddleware } from '../identity/auth.middleware';
 import type { RefundsService } from '../refunds/refunds.service';
 import type { PaymentsService } from './payments.service';
-
-type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => Promise<void>;
 
 export function createAdminPaymentsRouter(
   paymentsService: PaymentsService,

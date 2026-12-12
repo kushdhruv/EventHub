@@ -1,5 +1,6 @@
 import { AlertCircle, Bell, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { StatusBanner } from '../components/ui/StatusBanner';
 import { formatFriendlyDate } from '../lib/event-media';
 import { getCachedValue, setCachedValue } from '../lib/query-cache';
 import type { NotificationDto } from '../lib/types';
@@ -61,14 +62,7 @@ export function NotificationsPage({
         </button>
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-        >
-          {error}
-        </div>
-      )}
+      <StatusBanner error={error} />
 
       {initialLoading ? (
         <div className="space-y-3">

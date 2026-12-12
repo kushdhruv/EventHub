@@ -2,13 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { parseWithSchema } from '../../shared/validation/validate';
 import { bookingIdParamSchema } from '../bookings/bookings.schemas';
+import type { AuthMiddleware } from '../identity/auth.middleware';
 import type { TicketingService } from './ticketing.service';
-
-type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => Promise<void>;
 
 const verifyQrSchema = z
   .object({

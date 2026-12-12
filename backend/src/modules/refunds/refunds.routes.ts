@@ -1,17 +1,12 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { parseWithSchema } from '../../shared/validation/validate';
 import {
-  bookingIdParamSchema,
-  idempotencyKeySchema,
-} from '../bookings/bookings.schemas';
+  parseOptionalIdempotencyKey,
+  parseWithSchema,
+} from '../../shared/validation/validate';
+import { bookingIdParamSchema } from '../bookings/bookings.schemas';
+import type { AuthMiddleware } from '../identity/auth.middleware';
 import { createRefundSchema } from './refunds.schemas';
 import type { RefundsService } from './refunds.service';
-
-type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => Promise<void>;
 
 export function createRefundsRouter(
   refundsService: RefundsService,
@@ -27,11 +22,10 @@ export function createRefundsRouter(
       try {
         const { id } = parseWithSchema(bookingIdParamSchema, req.params);
         const input = parseWithSchema(createRefundSchema, req.body);
-        const rawKey = req.header('idempotency-key');
-        const idempotencyKey =
-          rawKey !== undefined
-            ? parseWithSchema(idempotencyKeySchema, rawKey)
-            : `auto-refund-${id}`;
+        const idempotencyKey = parseOptionalIdempotencyKey(
+          req.header('idempotency-key'),
+          `auto-refund-${id}`,
+        );
 
         const result = await refundsService.requestRefund(
           req.auth!,

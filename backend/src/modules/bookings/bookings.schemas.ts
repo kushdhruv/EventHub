@@ -14,10 +14,4 @@ export const createBookingSchema = z
   })
   .strict();
 
-export const idempotencyKeySchema = z
-  .string()
-  .trim()
-  .min(1, 'Idempotency-Key header cannot be blank')
-  .max(255, 'Idempotency-Key header must not exceed 255 characters');
-
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;

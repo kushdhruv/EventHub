@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { parseWithSchema } from '../../shared/validation/validate';
+import type { AuthMiddleware } from '../identity/auth.middleware';
 import {
   addInventorySchema,
   createEventSchema,
@@ -8,12 +9,6 @@ import {
   uuidParamSchema,
 } from './events.schemas';
 import type { EventsService } from './events.service';
-
-type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => Promise<void>;
 
 export function createEventsRouter(
   eventsService: EventsService,

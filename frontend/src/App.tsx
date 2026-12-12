@@ -58,11 +58,14 @@ export function App() {
     };
   }, [token, handleLogout]);
 
-  async function handleLogin(input: { email: string; password: string }) {
-    const res = await apiClient.login(input);
+  function completeAuth(res: { user: UserDto; token: string }) {
     localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
     setToken(res.token);
     setUser(res.user);
+  }
+
+  async function handleLogin(input: { email: string; password: string }) {
+    completeAuth(await apiClient.login(input));
   }
 
   async function handleRegister(input: {
@@ -70,15 +73,12 @@ export function App() {
     email: string;
     password: string;
   }) {
-    const res = await apiClient.register(input);
-    localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-    setToken(res.token);
-    setUser(res.user);
+    completeAuth(await apiClient.register(input));
   }
 
   if (initializing) {
     return (
-      <main className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-600">
+      <main className="flex min-h-screen items-center justify-center bg-[#FAF9F6] p-6 text-sm text-stone-600">
         Restoring EventHub session...
       </main>
     );
