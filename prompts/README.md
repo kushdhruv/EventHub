@@ -1,6 +1,6 @@
 # EventHub Engineering Prompts & Phase Index
 
-This directory documents the structured, phase-by-phase engineering prompts used to design, test, harden, benchmark, and polish **EventHub** (`c:\Incubyte`, commits `bced396` → `b5ad88b`) in compliance with **Section 29 of [`PRD_SRS.md`](../PRD_SRS.md)**.
+This directory documents the structured, phase-by-phase engineering prompts used to design, test, harden, benchmark, and polish **EventHub** (commits `bced396` → `b5ad88b`).
 
 Every milestone followed strict **Red → Green → Refactor** Test-Driven Development with PostgreSQL 16 verification, concurrency stress testing, and live Docker validation.
 
@@ -11,4 +11,4 @@ Every milestone followed strict **Red → Green → Refactor** Test-Driven Devel
 | **Phase 3** | Hardening (`f5fae92`) | System Audit, Live `p90`/`p99` Load Benchmarking, Argon2id, Rate Limiting & `pg_trgm` | [`03-audit-hardening-and-load-testing.md`](03-audit-hardening-and-load-testing.md) |
 | **Phase 4** | Polish (`c55dfef` → `b5ad88b`) | UI/UX Editorial Redesign, Custom Event Artwork, Realistic Seed Data & DRY Cleanup | [`04-uiux-redesign-data-and-cleanup.md`](04-uiux-redesign-data-and-cleanup.md) |
 
-> **Prompt Engineering Approach:** Treat `PRD_SRS.md` as a single source of truth, enforce failing integration/concurrency tests before production code, never mock away critical PostgreSQL transactions or security checks, and verify live behavior end-to-end before moving to the next milestone.
+> **Prompt Engineering Approach:** Treat the written specification as a single source of truth, enforce failing integration/concurrency tests before production code, never mock away critical PostgreSQL transactions or security checks, and verify live behavior end-to-end before moving to the next milestone.

@@ -10,4 +10,5 @@ coverage/
 Thumbs.db
 backend/prisma/dev.db
 .playwright-mcp/
+PRD_SRS.md
 
