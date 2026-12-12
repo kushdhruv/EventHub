@@ -98,11 +98,29 @@ export function App() {
             element={
               <EventsPage
                 onSearch={(params) => apiClient.searchEvents(token, params)}
-                onBook={(eventId, tickets, idempotencyKey) =>
-                  apiClient.createBooking(token, eventId, tickets, idempotencyKey)
+                onLoadOptions={(eventId) =>
+                  apiClient.getEventOptions(token, eventId)
                 }
-                onReserve={(eventId, tickets, idempotencyKey) =>
-                  apiClient.reserveBooking(token, eventId, tickets, idempotencyKey)
+                onBook={(eventId, tickets, idempotencyKey, options) =>
+                  apiClient.createBooking(
+                    token,
+                    eventId,
+                    tickets,
+                    idempotencyKey,
+                    options,
+                  )
+                }
+                onReserve={(eventId, tickets, idempotencyKey, options) =>
+                  apiClient.reserveBooking(
+                    token,
+                    eventId,
+                    tickets,
+                    idempotencyKey,
+                    options,
+                  )
+                }
+                onJoinWaitlist={(eventId, tickets, categoryId) =>
+                  apiClient.joinWaitlist(token, eventId, tickets, categoryId)
                 }
               />
             }
@@ -123,6 +141,10 @@ export function App() {
                 }
                 onRequestRefund={(bookingId, payload, idempotencyKey) =>
                   apiClient.requestRefund(token, bookingId, payload, idempotencyKey)
+                }
+                onLoadWaitlist={() => apiClient.listWaitlist(token)}
+                onLeaveWaitlist={(entryId) =>
+                  apiClient.leaveWaitlist(token, entryId)
                 }
               />
             }
@@ -158,6 +180,12 @@ export function App() {
                     apiClient.addInventory(token, id, seats)
                   }
                   onDeleteEvent={(id) => apiClient.deleteEvent(token, id)}
+                  onCreateCategory={(eventId, payload) =>
+                    apiClient.createCategory(token, eventId, payload)
+                  }
+                  onGenerateSeats={(eventId, payload) =>
+                    apiClient.generateSeats(token, eventId, payload)
+                  }
                   onVerifyTicket={(qrPayloadToken) =>
                     apiClient.verifyTicket(token, qrPayloadToken)
                   }

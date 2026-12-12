@@ -86,6 +86,14 @@ export type DomainEventPayloadMap = {
     bookingId: string;
     reason?: string;
   };
+  'waitlist.promoted': {
+    entryId: string;
+    bookingId: string;
+    bookingRef: string;
+    eventId: string;
+    userId: string;
+    tickets: number;
+  };
 };
 
 export type DomainEventType = keyof DomainEventPayloadMap;

@@ -44,8 +44,12 @@ export interface PaginatedEventsDto {
 
 export interface BookingDto {
   id: string;
+  referenceCode?: string | null;
   userId: string;
   eventId: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  seatLabels?: string[];
   tickets: number;
   unitPriceMinor: number;
   totalPriceMinor: number;
@@ -143,4 +147,51 @@ export interface UpdateEventPayload {
   startsAt?: string;
   priceMinor?: number;
   currencyCode?: string;
+}
+
+export interface TicketCategoryDto {
+  id: string;
+  eventId: string;
+  name: string;
+  description?: string | null;
+  priceMinor: number;
+  currencyCode: string;
+  capacity: number;
+  seatsAvailable: number;
+}
+
+export interface EventSeatDto {
+  id: string;
+  eventId: string;
+  categoryId?: string | null;
+  section: string;
+  rowLabel: string;
+  seatNumber: number;
+  seatCode: string;
+  status: 'AVAILABLE' | 'RESERVED' | 'BOOKED';
+}
+
+export interface EventOptionsDto {
+  categories: TicketCategoryDto[];
+  seats: EventSeatDto[];
+}
+
+export interface WaitlistEntryDto {
+  id: string;
+  eventId: string;
+  categoryId?: string | null;
+  requestedTickets: number;
+  status: 'WAITING' | 'PROMOTED' | 'EXPIRED' | 'CANCELLED';
+  promotedBookingId?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  position: number | null;
+  event: {
+    id: string;
+    code: string;
+    name: string;
+    venue: string;
+    startsAt: string;
+  };
+  ticketCategory?: { id: string; name: string } | null;
 }

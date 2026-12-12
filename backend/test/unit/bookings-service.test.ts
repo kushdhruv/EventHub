@@ -38,6 +38,10 @@ describe('BookingsService (unit)', () => {
       create: vi.fn(async (data) => {
         const record: BookingWithEventRecord = {
           id: 'bk-1',
+          referenceCode: 'EH-TEST01',
+          categoryId: null,
+          categoryName: null,
+          seatLabels: [],
           ...data,
           cancelledAt: null,
           expiresAt: null,

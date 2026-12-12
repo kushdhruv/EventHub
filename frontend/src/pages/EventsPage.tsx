@@ -1,4 +1,5 @@
 import {
+  BellPlus,
   Calendar,
   Clock,
   Laptop,
@@ -16,7 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Dialog } from '../components/ui/Dialog';
 import { StatusBanner } from '../components/ui/StatusBanner';
-import { getEventCover } from '../lib/event-media';
+import { formatBookingRef, getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import {
   getCachedValue,
@@ -27,22 +28,32 @@ import {
 import type {
   BookingDto,
   EventDto,
+  EventOptionsDto,
+  EventSeatDto,
   PaginatedEventsDto,
   SearchEventsParams,
 } from '../lib/types';
 
 interface EventsPageProps {
   onSearch: (params: SearchEventsParams) => Promise<PaginatedEventsDto>;
+  onLoadOptions?: (eventId: string) => Promise<EventOptionsDto>;
   onBook: (
     eventId: string,
     tickets: number,
     idempotencyKey: string,
-  ) => Promise<Pick<BookingDto, 'id' | 'status'>>;
+    options?: { categoryId?: string; seatIds?: string[] },
+  ) => Promise<Pick<BookingDto, 'id' | 'status'> & { referenceCode?: string | null }>;
   onReserve?: (
     eventId: string,
     tickets: number,
     idempotencyKey: string,
-  ) => Promise<Pick<BookingDto, 'id' | 'status'>>;
+    options?: { categoryId?: string; seatIds?: string[] },
+  ) => Promise<Pick<BookingDto, 'id' | 'status'> & { referenceCode?: string | null }>;
+  onJoinWaitlist?: (
+    eventId: string,
+    tickets: number,
+    categoryId?: string,
+  ) => Promise<{ position: number }>;
 }
 
 const QUICK_CATEGORIES = [
@@ -66,7 +77,13 @@ function formatDateBadge(iso: string) {
   };
 }
 
-export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
+export function EventsPage({
+  onSearch,
+  onLoadOptions,
+  onBook,
+  onReserve,
+  onJoinWaitlist,
+}: EventsPageProps) {
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
   const [venue, setVenue] = useState('');
@@ -107,12 +124,38 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [selectedEvent, setSelectedEvent] = useState<EventDto | null>(null);
+  const [eventOptions, setEventOptions] = useState<EventOptionsDto>({
+    categories: [],
+    seats: [],
+  });
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
+  const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
   const [ticketInput, setTicketInput] = useState('1');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
 
-  const ticketCount = Math.max(1, Number.parseInt(ticketInput, 10) || 1);
+  const [waitlistEvent, setWaitlistEvent] = useState<EventDto | null>(null);
+  const [waitlistTickets, setWaitlistTickets] = useState('1');
+  const [waitlistSubmitting, setWaitlistSubmitting] = useState(false);
+  const [waitlistError, setWaitlistError] = useState<string | null>(null);
+
+  const ticketCount =
+    selectedSeatIds.length > 0
+      ? selectedSeatIds.length
+      : Math.max(1, Number.parseInt(ticketInput, 10) || 1);
+
+  const activeCategory = useMemo(
+    () =>
+      eventOptions.categories.find((c) => c.id === selectedCategoryId) ?? null,
+    [eventOptions.categories, selectedCategoryId],
+  );
+  const effectiveUnitPriceMinor = activeCategory
+    ? activeCategory.priceMinor
+    : selectedEvent?.priceMinor ?? 0;
+  const effectiveCurrencyCode = activeCategory
+    ? activeCategory.currencyCode
+    : selectedEvent?.currencyCode ?? 'INR';
 
   const loadEvents = useCallback(
     async (targetPage: number) => {
@@ -167,18 +210,56 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
     void loadEvents(page);
   }, [loadEvents, page]);
 
-  function openBookingDialog(event: EventDto) {
+  async function openBookingDialog(event: EventDto) {
     setSelectedEvent(event);
     setTicketInput('1');
+    setSelectedCategoryId('');
+    setSelectedSeatIds([]);
+    setEventOptions({ categories: [], seats: [] });
     setIdempotencyKey(crypto.randomUUID());
     setBookingError(null);
+
+    if (onLoadOptions) {
+      try {
+        const opts = await onLoadOptions(event.id);
+        setEventOptions(opts);
+        if (opts.categories.length > 0) {
+          const firstOpen =
+            opts.categories.find((c) => c.seatsAvailable > 0) ??
+            opts.categories[0]!;
+          setSelectedCategoryId(firstOpen.id);
+        }
+      } catch {
+        setEventOptions({ categories: [], seats: [] });
+      }
+    }
+  }
+
+  function toggleSeatSelection(seat: EventSeatDto) {
+    if (seat.status !== 'AVAILABLE') return;
+    setSelectedSeatIds((prev) => {
+      const exists = prev.includes(seat.id);
+      const next = exists ? prev.filter((id) => id !== seat.id) : [...prev, seat.id];
+      if (next.length > 0) {
+        setTicketInput(String(next.length));
+      }
+      return next;
+    });
   }
 
   async function submitBooking(mode: 'INSTANT' | 'RESERVE') {
     if (!selectedEvent) return;
-    const requestedTickets = Number.parseInt(ticketInput, 10);
+    const requestedTickets =
+      selectedSeatIds.length > 0
+        ? selectedSeatIds.length
+        : Number.parseInt(ticketInput, 10);
     if (!Number.isInteger(requestedTickets) || requestedTickets < 1) {
       setBookingError('Please enter a valid whole number of tickets.');
+      return;
+    }
+
+    if (eventOptions.seats.length > 0 && selectedSeatIds.length === 0) {
+      setBookingError('Please select at least one available seat from the seat map.');
       return;
     }
 
@@ -191,17 +272,44 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
       ),
     );
 
+    const hasBookOptions =
+      Boolean(selectedCategoryId) || selectedSeatIds.length > 0;
+    const bookOptions = hasBookOptions
+      ? {
+          ...(selectedCategoryId ? { categoryId: selectedCategoryId } : {}),
+          ...(selectedSeatIds.length > 0 ? { seatIds: selectedSeatIds } : {}),
+        }
+      : undefined;
+
     setBookingSubmitting(true);
     setBookingError(null);
     try {
       if (mode === 'RESERVE' && onReserve) {
-        await onReserve(selectedEvent.id, requestedTickets, idempotencyKey);
+        const booking = bookOptions
+          ? await onReserve(
+              selectedEvent.id,
+              requestedTickets,
+              idempotencyKey,
+              bookOptions,
+            )
+          : await onReserve(selectedEvent.id, requestedTickets, idempotencyKey);
+        const ref = formatBookingRef(booking.id, booking.referenceCode);
         setNotice(
-          `Held ${requestedTickets} seat(s) for ${selectedEvent.name} for 15 minutes. Complete payment in My Bookings.`,
+          `Held ${requestedTickets} seat(s) (${ref}) for ${selectedEvent.name} for 15 minutes. Complete payment in My Bookings.`,
         );
       } else {
-        await onBook(selectedEvent.id, requestedTickets, idempotencyKey);
-        setNotice(`Confirmed ${requestedTickets} ticket(s) for ${selectedEvent.name}.`);
+        const booking = bookOptions
+          ? await onBook(
+              selectedEvent.id,
+              requestedTickets,
+              idempotencyKey,
+              bookOptions,
+            )
+          : await onBook(selectedEvent.id, requestedTickets, idempotencyKey);
+        const ref = formatBookingRef(booking.id, booking.referenceCode);
+        setNotice(
+          `Confirmed ${requestedTickets} ticket(s) (${ref}) for ${selectedEvent.name}.`,
+        );
       }
       invalidateCachePrefix('events:');
       invalidateCachePrefix('bookings:');
@@ -212,6 +320,31 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
       setBookingError(err instanceof Error ? err.message : 'Booking failed');
     } finally {
       setBookingSubmitting(false);
+    }
+  }
+
+  async function handleJoinWaitlistSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!waitlistEvent || !onJoinWaitlist) return;
+    const requested = Number.parseInt(waitlistTickets, 10);
+    if (!Number.isInteger(requested) || requested < 1) {
+      setWaitlistError('Please enter at least 1 ticket.');
+      return;
+    }
+    setWaitlistSubmitting(true);
+    setWaitlistError(null);
+    try {
+      const res = await onJoinWaitlist(waitlistEvent.id, requested);
+      setNotice(
+        `Added to waitlist for ${waitlistEvent.name} (Queue position #${res.position}). We will hold seats and email you if spots open up.`,
+      );
+      setWaitlistEvent(null);
+    } catch (err) {
+      setWaitlistError(
+        err instanceof Error ? err.message : 'Could not join waitlist',
+      );
+    } finally {
+      setWaitlistSubmitting(false);
     }
   }
 
@@ -498,15 +631,30 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={soldOut}
-                      onClick={() => openBookingDialog(ev)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0E5A47] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
-                    >
-                      <Ticket className="h-4 w-4" />
-                      Book tickets
-                    </button>
+                    {soldOut && onJoinWaitlist ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWaitlistEvent(ev);
+                          setWaitlistTickets('1');
+                          setWaitlistError(null);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900 transition hover:bg-amber-100"
+                      >
+                        <BellPlus className="h-4 w-4" />
+                        Join waitlist
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={soldOut}
+                        onClick={() => void openBookingDialog(ev)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0E5A47] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0A4637] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500"
+                      >
+                        <Ticket className="h-4 w-4" />
+                        Book tickets
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -576,50 +724,145 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
             )}
 
             <form onSubmit={handleConfirmBooking} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="booking-tickets-input"
-                  className="block text-sm font-medium text-stone-800"
-                >
-                  Number of tickets
-                </label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label="Decrease tickets"
-                    onClick={() => adjustTickets(-1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <input
-                    id="booking-tickets-input"
-                    type="number"
-                    min={1}
-                    max={selectedEvent.seatsAvailable}
-                    required
-                    value={ticketInput}
-                    onChange={(e) => setTicketInput(e.target.value)}
-                    className="block h-10 w-full rounded-lg border border-stone-300 px-3 text-center font-mono text-base font-semibold tabular-nums focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Increase tickets"
-                    onClick={() => adjustTickets(1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
+              {eventOptions.categories.length > 0 && (
+                <div>
+                  <span className="block text-sm font-medium text-stone-800">
+                    Ticket tier
+                  </span>
+                  <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+                    {eventOptions.categories.map((cat) => {
+                      const active = cat.id === selectedCategoryId;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          disabled={cat.seatsAvailable <= 0}
+                          onClick={() => setSelectedCategoryId(cat.id)}
+                          className={`rounded-xl border p-2.5 text-left transition disabled:opacity-45 ${
+                            active
+                              ? 'border-[#0E5A47] bg-[#ECF5F2]'
+                              : 'border-stone-200 bg-white hover:border-stone-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-stone-950">
+                              {cat.name}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-[#0E5A47]">
+                              {formatMinorMoney(cat.priceMinor, cat.currencyCode)}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-stone-600">
+                            {cat.seatsAvailable > 0
+                              ? `${cat.seatsAvailable} seats left`
+                              : 'Tier sold out'}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {eventOptions.seats.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-stone-800">
+                      Select seats
+                    </span>
+                    <span className="text-[11px] text-stone-500">
+                      Selected: {selectedSeatIds.length}
+                    </span>
+                  </div>
+                  <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-3">
+                    {Array.from(
+                      new Set(eventOptions.seats.map((s) => s.rowLabel)),
+                    ).map((row) => (
+                      <div key={row} className="flex items-center gap-1.5">
+                        <span className="w-5 font-mono text-[11px] font-bold text-stone-500">
+                          {row}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {eventOptions.seats
+                            .filter((s) => s.rowLabel === row)
+                            .map((seat) => {
+                              const picked = selectedSeatIds.includes(seat.id);
+                              const taken = seat.status !== 'AVAILABLE';
+                              return (
+                                <button
+                                  key={seat.id}
+                                  type="button"
+                                  disabled={taken}
+                                  onClick={() => toggleSeatSelection(seat)}
+                                  className={`h-7 min-w-[2.1rem] rounded border px-1.5 font-mono text-[11px] font-semibold transition ${
+                                    taken
+                                      ? 'cursor-not-allowed border-stone-200 bg-stone-200 text-stone-400'
+                                      : picked
+                                        ? 'border-[#0E5A47] bg-[#0E5A47] text-white'
+                                        : 'border-stone-300 bg-white text-stone-800 hover:border-[#0E5A47]'
+                                  }`}
+                                >
+                                  {seat.seatCode}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {eventOptions.seats.length === 0 && (
+                <div>
+                  <label
+                    htmlFor="booking-tickets-input"
+                    className="block text-sm font-medium text-stone-800"
+                  >
+                    Number of tickets
+                  </label>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Decrease tickets"
+                      onClick={() => adjustTickets(-1)}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <input
+                      id="booking-tickets-input"
+                      type="number"
+                      min={1}
+                      max={
+                        activeCategory
+                          ? activeCategory.seatsAvailable
+                          : selectedEvent.seatsAvailable
+                      }
+                      required
+                      value={ticketInput}
+                      onChange={(e) => setTicketInput(e.target.value)}
+                      className="block h-10 w-full rounded-lg border border-stone-300 px-3 text-center font-mono text-base font-semibold tabular-nums focus:border-[#0E5A47] focus:outline-none focus:ring-2 focus:ring-[#0E5A47]/20"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase tickets"
+                      onClick={() => adjustTickets(1)}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-sm">
                 <div className="flex justify-between text-stone-600">
                   <span>Price per ticket</span>
                   <span className="font-mono tabular-nums">
                     {formatMinorMoney(
-                      selectedEvent.priceMinor,
-                      selectedEvent.currencyCode,
+                      effectiveUnitPriceMinor,
+                      effectiveCurrencyCode,
                     )}
                   </span>
                 </div>
@@ -627,8 +870,8 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
                   <span className="font-semibold text-stone-900">Total to pay</span>
                   <span className="font-mono text-base font-bold tabular-nums text-stone-950">
                     {formatMinorMoney(
-                      selectedEvent.priceMinor * ticketCount,
-                      selectedEvent.currencyCode,
+                      effectiveUnitPriceMinor * ticketCount,
+                      effectiveCurrencyCode,
                     )}
                   </span>
                 </div>
@@ -662,6 +905,61 @@ export function EventsPage({ onSearch, onBook, onReserve }: EventsPageProps) {
               </div>
             </form>
           </>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={waitlistEvent !== null}
+        onClose={() => setWaitlistEvent(null)}
+        titleId="waitlist-dialog-title"
+        title={waitlistEvent ? `Join Waitlist — ${waitlistEvent.name}` : 'Join Waitlist'}
+        subtitle="If seats open up, we will hold them for 15 minutes and notify you."
+      >
+        {waitlistEvent && (
+          <form onSubmit={handleJoinWaitlistSubmit} className="space-y-4">
+            {waitlistError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+              >
+                {waitlistError}
+              </div>
+            )}
+            <div>
+              <label
+                htmlFor="waitlist-tickets-input"
+                className="block text-sm font-medium text-stone-800"
+              >
+                How many tickets do you need?
+              </label>
+              <input
+                id="waitlist-tickets-input"
+                type="number"
+                min={1}
+                max={10}
+                required
+                value={waitlistTickets}
+                onChange={(e) => setWaitlistTickets(e.target.value)}
+                className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setWaitlistEvent(null)}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={waitlistSubmitting}
+                className="rounded-lg bg-[#0E5A47] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A4637] disabled:opacity-50"
+              >
+                {waitlistSubmitting ? 'Joining...' : 'Join waitlist'}
+              </button>
+            </div>
+          </form>
         )}
       </Dialog>
     </main>

@@ -7,6 +7,7 @@ import type { Clock } from '../../shared/clock/clock';
 import {
   ConflictError,
   NotFoundError,
+  ValidationError,
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
 import type { OutboxRepository } from '../../shared/events/outbox.repository';
@@ -16,6 +17,7 @@ import type {
   PrismaTx,
 } from '../inventory/inventory.service';
 import type { BookingTicketingPort } from '../ticketing/ticketing.service';
+import type { WaitlistPromoterPort } from '../waitlist/waitlist.service';
 import type { BookingLifecycle } from './booking-lifecycle';
 import {
   isUniqueConstraintError,
@@ -44,6 +46,8 @@ function fingerprintBookingRequest(
       JSON.stringify({
         eventId: input.eventId,
         tickets: input.tickets,
+        categoryId: input.categoryId ?? null,
+        seatIds: input.seatIds ? [...input.seatIds].sort() : null,
         mode,
       }),
     )
@@ -62,6 +66,7 @@ export class BookingsService {
     private readonly reservationTtlSeconds = 900,
     private readonly ticketingPort?: BookingTicketingPort,
     private readonly outboxRepository?: OutboxRepository,
+    private readonly waitlistPromoter?: WaitlistPromoterPort,
   ) {}
 
   async createBooking(
@@ -87,6 +92,18 @@ export class BookingsService {
     idempotencyKey?: string,
   ): Promise<CreateBookingResult> {
     this.authz.assertCan(subject, 'event:book');
+
+    if (input.seatIds) {
+      const uniqueSeatIds = new Set(input.seatIds);
+      if (uniqueSeatIds.size !== input.seatIds.length) {
+        throw new ValidationError('Duplicate seats selected');
+      }
+      if (input.seatIds.length !== input.tickets) {
+        throw new ValidationError(
+          `Selected ${input.seatIds.length} seat(s) for ${input.tickets} ticket(s); counts must match`,
+        );
+      }
+    }
 
     const fingerprint = fingerprintBookingRequest(input, mode);
 
@@ -127,20 +144,41 @@ export class BookingsService {
           idemRecordId = idemRecord.id;
         }
 
-        const reserved = await this.inventoryService.reserveInventory(
-          input.eventId,
-          input.tickets,
-          now,
-          tx,
-        );
+        let unitPriceMinor: number;
+        let currencyCode: string;
+        let resolvedCategoryName: string | null = null;
 
-        const unitMoney = Money.ofMinor(reserved.priceMinor, reserved.currencyCode);
+        if (input.categoryId && this.inventoryService.reserveCategoryInventory) {
+          const cat = await this.inventoryService.reserveCategoryInventory(
+            input.eventId,
+            input.categoryId,
+            input.tickets,
+            now,
+            tx,
+          );
+          unitPriceMinor = cat.priceMinor;
+          currencyCode = cat.currencyCode;
+          resolvedCategoryName = cat.categoryName;
+        } else {
+          const reserved = await this.inventoryService.reserveInventory(
+            input.eventId,
+            input.tickets,
+            now,
+            tx,
+          );
+          unitPriceMinor = reserved.priceMinor;
+          currencyCode = reserved.currencyCode;
+        }
+
+        const unitMoney = Money.ofMinor(unitPriceMinor, currencyCode);
         const totalMoney = unitMoney.multiply(input.tickets);
 
-        const created = await this.bookingsRepository.create(
+        let created = await this.bookingsRepository.create(
           {
             userId: subject.userId,
             eventId: input.eventId,
+            categoryId: input.categoryId ?? null,
+            categoryName: resolvedCategoryName,
             tickets: input.tickets,
             unitPriceMinor: unitMoney.amountMinor,
             totalPriceMinor: totalMoney.amountMinor,
@@ -151,6 +189,24 @@ export class BookingsService {
           },
           tx,
         );
+
+        if (input.seatIds && this.inventoryService.reserveAssignedSeats) {
+          const seatLabels = await this.inventoryService.reserveAssignedSeats(
+            input.eventId,
+            input.seatIds,
+            created.id,
+            mode === 'RESERVE' ? 'RESERVED' : 'BOOKED',
+            input.categoryId ?? null,
+            tx,
+          );
+          if (this.bookingsRepository.setSeatLabels) {
+            created = await this.bookingsRepository.setSeatLabels(
+              created.id,
+              seatLabels,
+              tx,
+            );
+          }
+        }
 
         if (idemRecordId !== undefined) {
           await this.bookingsRepository.completeIdempotencyRecord(
@@ -180,6 +236,7 @@ export class BookingsService {
                 aggregateId: created.id,
                 payload: {
                   bookingId: created.id,
+                  bookingRef: created.referenceCode,
                   eventId: created.eventId,
                   userId: created.userId,
                   tickets: created.tickets,
@@ -330,6 +387,22 @@ export class BookingsService {
         tx,
       );
 
+      if (
+        booking.categoryId &&
+        this.inventoryService.releaseCategoryInventory
+      ) {
+        await this.inventoryService.releaseCategoryInventory(
+          booking.eventId,
+          booking.categoryId,
+          booking.tickets,
+          tx,
+        );
+      }
+
+      if (this.inventoryService.releaseAssignedSeats) {
+        await this.inventoryService.releaseAssignedSeats(bookingId, tx);
+      }
+
       if (this.ticketingPort) {
         await this.ticketingPort.cancelTicketsForBooking(bookingId, now, tx);
       }
@@ -342,6 +415,7 @@ export class BookingsService {
             aggregateId: updated.id,
             payload: {
               bookingId: updated.id,
+              bookingRef: updated.referenceCode,
               eventId: updated.eventId,
               userId: updated.userId,
               restoredTickets: updated.tickets,
@@ -353,6 +427,10 @@ export class BookingsService {
 
       return updated;
     });
+
+    if (this.waitlistPromoter) {
+      await this.waitlistPromoter.promoteAfterRelease(cancelled.eventId);
+    }
 
     await this.eventBus.publish({
       eventId: randomUUID(),

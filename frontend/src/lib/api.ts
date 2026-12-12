@@ -2,14 +2,18 @@ import type {
   BookingDto,
   CreateEventPayload,
   EventDto,
+  EventOptionsDto,
+  EventSeatDto,
   NotificationDto,
   PaginatedEventsDto,
   PaymentDto,
   RefundDto,
   SearchEventsParams,
+  TicketCategoryDto,
   TicketDto,
   UpdateEventPayload,
   UserDto,
+  WaitlistEntryDto,
 } from './types';
 
 const API_BASE_URL =
@@ -141,11 +145,17 @@ export const apiClient = {
     eventId: string,
     tickets: number,
     idempotencyKey: string,
+    options?: { categoryId?: string; seatIds?: string[] },
   ) {
     const res = await requestJson<{ booking: BookingDto }>('/bookings', {
       method: 'POST',
       token,
-      body: { eventId, tickets },
+      body: {
+        eventId,
+        tickets,
+        ...(options?.categoryId ? { categoryId: options.categoryId } : {}),
+        ...(options?.seatIds?.length ? { seatIds: options.seatIds } : {}),
+      },
       headers: { 'Idempotency-Key': idempotencyKey },
     });
     return res.booking;
@@ -156,14 +166,88 @@ export const apiClient = {
     eventId: string,
     tickets: number,
     idempotencyKey: string,
+    options?: { categoryId?: string; seatIds?: string[] },
   ) {
     const res = await requestJson<{ booking: BookingDto }>('/bookings/reserve', {
       method: 'POST',
       token,
-      body: { eventId, tickets },
+      body: {
+        eventId,
+        tickets,
+        ...(options?.categoryId ? { categoryId: options.categoryId } : {}),
+        ...(options?.seatIds?.length ? { seatIds: options.seatIds } : {}),
+      },
       headers: { 'Idempotency-Key': idempotencyKey },
     });
     return res.booking;
+  },
+
+  async getEventOptions(token: string, eventId: string) {
+    return requestJson<EventOptionsDto>(`/events/${eventId}/options`, { token });
+  },
+
+  async createCategory(
+    token: string,
+    eventId: string,
+    payload: {
+      name: string;
+      description?: string;
+      priceMinor: number;
+      capacity: number;
+    },
+  ) {
+    const res = await requestJson<{ category: TicketCategoryDto }>(
+      `/events/${eventId}/categories`,
+      { method: 'POST', token, body: payload },
+    );
+    return res.category;
+  },
+
+  async generateSeats(
+    token: string,
+    eventId: string,
+    payload: {
+      section?: string;
+      rows: string[];
+      seatsPerRow: number;
+      categoryId?: string;
+    },
+  ) {
+    const res = await requestJson<{ seats: EventSeatDto[] }>(
+      `/events/${eventId}/seats/generate`,
+      { method: 'POST', token, body: payload },
+    );
+    return res.seats;
+  },
+
+  async joinWaitlist(
+    token: string,
+    eventId: string,
+    tickets: number,
+    categoryId?: string,
+  ) {
+    return requestJson<{ entry: WaitlistEntryDto; position: number }>(
+      `/events/${eventId}/waitlist`,
+      {
+        method: 'POST',
+        token,
+        body: { tickets, ...(categoryId ? { categoryId } : {}) },
+      },
+    );
+  },
+
+  async listWaitlist(token: string) {
+    const res = await requestJson<{ items: WaitlistEntryDto[] }>('/waitlist', {
+      token,
+    });
+    return res.items;
+  },
+
+  async leaveWaitlist(token: string, entryId: string) {
+    await requestJson<void>(`/waitlist/${entryId}`, {
+      method: 'DELETE',
+      token,
+    });
   },
 
   async listBookings(token: string) {

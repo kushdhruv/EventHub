@@ -50,3 +50,13 @@ export function formatFriendlyDate(iso: string): string {
     minute: '2-digit',
   }).format(date);
 }
+
+export function formatBookingRef(
+  bookingId: string,
+  referenceCode?: string | null,
+): string {
+  if (referenceCode && referenceCode.trim().length > 0) {
+    return `#${referenceCode.trim().toUpperCase()}`;
+  }
+  return `#EH-${bookingId.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+}

@@ -12,6 +12,7 @@ import {
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
 import { Money } from '../../shared/money/money';
 import type { InventoryService } from '../inventory/inventory.service';
+import type { WaitlistPromoterPort } from '../waitlist/waitlist.service';
 import type {
   EventRecord,
   EventsRepository,
@@ -40,6 +41,7 @@ export class EventsService {
     private readonly authz: AuthorizationService,
     private readonly clock: Clock,
     private readonly eventBus: DomainEventPublisher,
+    private readonly waitlistPromoter?: WaitlistPromoterPort,
   ) {}
 
   async createEvent(
@@ -228,6 +230,10 @@ export class EventsService {
         updatedByUserId: subject.userId,
       },
     });
+
+    if (this.waitlistPromoter) {
+      await this.waitlistPromoter.promoteAfterRelease(updated.id);
+    }
 
     return updated;
   }

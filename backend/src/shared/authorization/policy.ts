@@ -20,7 +20,10 @@ export type AuthAction =
   | 'payment:reconcile'
   | 'ticket:read'
   | 'ticket:verify'
-  | 'notification:read';
+  | 'notification:read'
+  | 'waitlist:join'
+  | 'waitlist:read'
+  | 'waitlist:cancel';
 
 export interface AuthResource {
   ownerUserId?: string;
@@ -41,6 +44,8 @@ export class AuthorizationService {
       case 'event:read':
       case 'event:book':
       case 'notification:read':
+      case 'waitlist:join':
+      case 'waitlist:read':
         return true;
       case 'event:manage':
       case 'payment:reconcile':
@@ -53,6 +58,7 @@ export class AuthorizationService {
       case 'payment:read':
       case 'refund:read':
       case 'ticket:read':
+      case 'waitlist:cancel':
         return resource?.ownerUserId !== undefined && resource.ownerUserId === subject.userId;
       default:
         return false;

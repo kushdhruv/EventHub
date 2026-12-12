@@ -1,10 +1,23 @@
-import { Calendar, CreditCard, MapPin, QrCode, RotateCcw, Ticket, XCircle } from 'lucide-react';
+import {
+  Bell,
+  Calendar,
+  CreditCard,
+  MapPin,
+  QrCode,
+  RotateCcw,
+  Ticket,
+  XCircle,
+} from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { CountdownBadge } from '../components/CountdownBadge';
 import { QrPassCard } from '../components/QrPassCard';
 import { Dialog } from '../components/ui/Dialog';
 import { StatusBanner } from '../components/ui/StatusBanner';
-import { formatFriendlyDate, getEventCover } from '../lib/event-media';
+import {
+  formatBookingRef,
+  formatFriendlyDate,
+  getEventCover,
+} from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import {
   getCachedValue,
@@ -16,6 +29,7 @@ import type {
   PaymentDto,
   RefundDto,
   TicketDto,
+  WaitlistEntryDto,
 } from '../lib/types';
 
 interface BookingsPageProps {
@@ -31,6 +45,8 @@ interface BookingsPageProps {
     payload: { amountMinor?: number; reason: string },
     idempotencyKey: string,
   ) => Promise<RefundDto>;
+  onLoadWaitlist?: () => Promise<WaitlistEntryDto[]>;
+  onLeaveWaitlist?: (entryId: string) => Promise<void>;
 }
 
 const BOOKINGS_CACHE_KEY = 'bookings:mine';
@@ -57,10 +73,13 @@ export function BookingsPage({
   onLoadTickets,
   onInitiatePayment,
   onRequestRefund,
+  onLoadWaitlist,
+  onLeaveWaitlist,
 }: BookingsPageProps) {
   const [bookings, setBookings] = useState<BookingDto[]>(
     () => getCachedValue<BookingDto[]>(BOOKINGS_CACHE_KEY) ?? [],
   );
+  const [waitlist, setWaitlist] = useState<WaitlistEntryDto[]>([]);
   const [initialLoading, setInitialLoading] = useState(
     () => getCachedValue<BookingDto[]>(BOOKINGS_CACHE_KEY) === undefined,
   );
@@ -83,16 +102,20 @@ export function BookingsPage({
     setRevalidating(true);
     setError(null);
     try {
-      const items = await onLoadBookings();
+      const [items, wl] = await Promise.all([
+        onLoadBookings(),
+        onLoadWaitlist ? onLoadWaitlist().catch(() => []) : Promise.resolve([]),
+      ]);
       setCachedValue(BOOKINGS_CACHE_KEY, items);
       setBookings(items);
+      setWaitlist(wl);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load bookings');
     } finally {
       setInitialLoading(false);
       setRevalidating(false);
     }
-  }, [onLoadBookings]);
+  }, [onLoadBookings, onLoadWaitlist]);
 
   useEffect(() => {
     void load();
@@ -101,6 +124,7 @@ export function BookingsPage({
   async function handleConfirmCancel() {
     if (!cancelTarget) return;
     const targetId = cancelTarget.id;
+    const ref = formatBookingRef(cancelTarget.id, cancelTarget.referenceCode);
     const previous = bookings;
 
     setBookings((prev) =>
@@ -114,7 +138,7 @@ export function BookingsPage({
       await onCancelBooking(targetId);
       invalidateCachePrefix('events:');
       invalidateCachePrefix('bookings:');
-      setNotice('Booking cancelled and seats returned.');
+      setNotice(`Booking ${ref} cancelled and seats returned.`);
       void load();
     } catch (err) {
       setBookings(previous);
@@ -143,14 +167,24 @@ export function BookingsPage({
     try {
       const res = await onInitiatePayment(bk.id, crypto.randomUUID());
       setNotice(
-        `Payment started (${res.payment.paymentStatus})${
-          res.checkoutUrl ? ` — Checkout link: ${res.checkoutUrl}` : ''
-        }`,
+        `Payment started for ${formatBookingRef(bk.id, bk.referenceCode)} (${res.payment.paymentStatus}).`,
       );
       invalidateCachePrefix('bookings:');
       void load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Payment initiation failed');
+    }
+  }
+
+  async function handleLeaveWaitlist(entryId: string) {
+    if (!onLeaveWaitlist) return;
+    setError(null);
+    try {
+      await onLeaveWaitlist(entryId);
+      setWaitlist((prev) => prev.filter((e) => e.id !== entryId));
+      setNotice('Removed from waitlist.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to leave waitlist');
     }
   }
 
@@ -184,6 +218,10 @@ export function BookingsPage({
       setRefundTarget(null);
     }
   }
+
+  const activeWaitlist = waitlist.filter(
+    (entry) => entry.status === 'WAITING' || entry.status === 'PROMOTED',
+  );
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
@@ -228,6 +266,7 @@ export function BookingsPage({
         <ul className="space-y-4">
           {bookings.map((bk) => {
             const cover = getEventCover(bk.event.category);
+            const friendlyRef = formatBookingRef(bk.id, bk.referenceCode);
             const canCancel =
               (bk.status === 'CONFIRMED' ||
                 bk.status === 'RESERVED' ||
@@ -262,6 +301,7 @@ export function BookingsPage({
                       </div>
                       <p className="mt-0.5 text-xs font-medium text-stone-500">
                         {STATUS_HELPER[bk.status]}
+                        {bk.categoryName ? ` · ${bk.categoryName}` : ''}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-600">
                         <span className="inline-flex items-center gap-1">
@@ -273,6 +313,21 @@ export function BookingsPage({
                           {formatFriendlyDate(bk.event.startsAt)}
                         </span>
                       </div>
+                      {bk.seatLabels && bk.seatLabels.length > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-stone-500">
+                            Seats:
+                          </span>
+                          {bk.seatLabels.map((label) => (
+                            <span
+                              key={label}
+                              className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-stone-800"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {bk.expiresAt && canPay && (
                         <div className="mt-2.5">
                           <CountdownBadge expiresAt={bk.expiresAt} />
@@ -293,7 +348,12 @@ export function BookingsPage({
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-xs text-stone-500">
-                  <span>Booked {formatFriendlyDate(bk.bookedAt)}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-stone-700">
+                      Ref {friendlyRef}
+                    </span>
+                    <span>Booked {formatFriendlyDate(bk.bookedAt)}</span>
+                  </div>
                   <div className="flex flex-wrap gap-2">
                     {canPay && onInitiatePayment && (
                       <button
@@ -344,6 +404,59 @@ export function BookingsPage({
         </ul>
       )}
 
+      {activeWaitlist.length > 0 && (
+        <section className="mt-8 space-y-3" aria-labelledby="waitlist-heading">
+          <h2
+            id="waitlist-heading"
+            className="flex items-center gap-2 text-lg font-bold text-stone-950"
+          >
+            <Bell className="h-4 w-4 text-[#0E5A47]" />
+            Waitlist Queue
+          </h2>
+          <ul className="space-y-3">
+            {activeWaitlist.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-stone-950">
+                      {entry.event.name}
+                    </h3>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                        entry.status === 'PROMOTED'
+                          ? 'border-emerald-200 bg-[#ECF5F2] text-[#0E5A47]'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {entry.status === 'PROMOTED'
+                        ? 'SEAT OFFERED'
+                        : `QUEUE #${entry.position ?? 1}`}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-600">
+                    {entry.requestedTickets} seat(s)
+                    {entry.ticketCategory ? ` · ${entry.ticketCategory.name}` : ''} ·{' '}
+                    {entry.event.venue}
+                  </p>
+                </div>
+                {entry.status === 'WAITING' && onLeaveWaitlist && (
+                  <button
+                    type="button"
+                    onClick={() => void handleLeaveWaitlist(entry.id)}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                  >
+                    Leave waitlist
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <Dialog
         open={cancelTarget !== null}
         onClose={() => setCancelTarget(null)}
@@ -361,7 +474,8 @@ export function BookingsPage({
               <span className="font-medium text-stone-950">
                 {cancelTarget.event.name}
               </span>{' '}
-              will be released so others can book them.
+              ({formatBookingRef(cancelTarget.id, cancelTarget.referenceCode)}) will be
+              released so others can book them.
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <button
@@ -391,7 +505,14 @@ export function BookingsPage({
         title={
           ticketsModalBooking ? ticketsModalBooking.event.name : 'Your QR Passes'
         }
-        subtitle="Show these QR passes when you arrive at the venue."
+        subtitle={
+          ticketsModalBooking
+            ? `Ref ${formatBookingRef(
+                ticketsModalBooking.id,
+                ticketsModalBooking.referenceCode,
+              )} · Show these QR passes at the entrance.`
+            : undefined
+        }
         maxWidthClass="max-w-lg"
       >
         <div className="max-h-96 space-y-3 overflow-y-auto pr-1">
@@ -419,7 +540,10 @@ export function BookingsPage({
         title="Request a Refund"
         subtitle={
           refundTarget
-            ? `${refundTarget.event.name} · Paid ${formatMinorMoney(
+            ? `${refundTarget.event.name} (${formatBookingRef(
+                refundTarget.id,
+                refundTarget.referenceCode,
+              )}) · Paid ${formatMinorMoney(
                 refundTarget.totalPriceMinor,
                 refundTarget.currencyCode,
               )}`

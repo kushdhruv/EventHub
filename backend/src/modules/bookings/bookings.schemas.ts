@@ -11,6 +11,12 @@ export const createBookingSchema = z
       .number()
       .int('tickets must be a whole number')
       .positive('tickets must be at least 1'),
+    categoryId: z.string().uuid('Valid categoryId is required').optional(),
+    seatIds: z
+      .array(z.string().uuid('Each seatId must be a valid UUID'))
+      .min(1)
+      .max(20)
+      .optional(),
   })
   .strict();
 

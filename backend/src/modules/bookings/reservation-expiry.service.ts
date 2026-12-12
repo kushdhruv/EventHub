@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { Clock } from '../../shared/clock/clock';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
 import type { InventoryService } from '../inventory/inventory.service';
+import type { WaitlistPromoterPort } from '../waitlist/waitlist.service';
 
 export interface ExpirySweepResult {
   expiredCount: number;
@@ -11,8 +12,7 @@ export interface ExpirySweepResult {
 
 /**
  * Persistent PostgreSQL-backed reservation expiry processor.
- * Designed to be executed by a reliable background worker or job endpoint;
- * conditional SQL updates ensure overlapping sweeps release inventory at most once.
+ * Releases seats, categories, and assigned seats atomically, then triggers FIFO waitlist promotion.
  */
 export class ReservationExpiryService {
   constructor(
@@ -20,6 +20,7 @@ export class ReservationExpiryService {
     private readonly inventoryService: InventoryService,
     private readonly clock: Clock,
     private readonly eventBus: DomainEventPublisher,
+    private readonly waitlistPromoter?: WaitlistPromoterPort,
   ) {}
 
   async expireExpiredReservations(batchSize = 100): Promise<ExpirySweepResult> {
@@ -42,6 +43,7 @@ export class ReservationExpiryService {
           Array<{
             id: string;
             event_id: string;
+            category_id: string | null;
             user_id: string;
             tickets: number;
           }>
@@ -52,7 +54,7 @@ export class ReservationExpiryService {
             AND status IN ('RESERVED'::"BookingStatus", 'PENDING_PAYMENT'::"BookingStatus")
             AND expires_at IS NOT NULL
             AND expires_at <= ${now}
-          RETURNING id, event_id, user_id, tickets
+          RETURNING id, event_id, category_id, user_id, tickets
         `;
 
         const row = rows[0];
@@ -61,6 +63,21 @@ export class ReservationExpiryService {
         }
 
         await this.inventoryService.releaseInventory(row.event_id, row.tickets, tx);
+        if (row.category_id && this.inventoryService.releaseCategoryInventory) {
+          await this.inventoryService.releaseCategoryInventory(
+            row.event_id,
+            row.category_id,
+            row.tickets,
+            tx,
+          );
+        }
+        if (this.inventoryService.releaseAssignedSeats) {
+          await this.inventoryService.releaseAssignedSeats(row.id, tx);
+        }
+        await tx.waitlistEntry.updateMany({
+          where: { promotedBookingId: row.id, status: 'PROMOTED' },
+          data: { status: 'EXPIRED' },
+        });
         return row;
       });
 
@@ -77,6 +94,9 @@ export class ReservationExpiryService {
             restoredTickets: expired.tickets,
           },
         });
+        if (this.waitlistPromoter) {
+          await this.waitlistPromoter.promoteAfterRelease(expired.event_id);
+        }
       }
     }
 

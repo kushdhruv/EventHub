@@ -45,6 +45,8 @@ import { createWebhooksRouter } from './modules/payments/webhooks.routes';
 import { PrismaRefundsRepository } from './modules/refunds/refunds.repository';
 import { createRefundsRouter } from './modules/refunds/refunds.routes';
 import { RefundsService } from './modules/refunds/refunds.service';
+import { createSeatingRouter } from './modules/seating/seating.routes';
+import { SeatingService } from './modules/seating/seating.service';
 import { QrTokenService } from './modules/ticketing/qr-token';
 import { PrismaTicketingRepository } from './modules/ticketing/ticketing.repository';
 import {
@@ -54,6 +56,11 @@ import {
 import { TicketingService } from './modules/ticketing/ticketing.service';
 import { PrismaUsersRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
+import {
+  createEventWaitlistRouter,
+  createWaitlistRouter,
+} from './modules/waitlist/waitlist.routes';
+import { WaitlistService } from './modules/waitlist/waitlist.service';
 import { createHealthHandler } from './observability/health';
 import { AuthorizationService } from './shared/authorization/policy';
 import type { Clock } from './shared/clock/clock';
@@ -74,6 +81,9 @@ export interface AppDependencies {
   corsOrigin: string;
   authRouter?: Router;
   eventsRouter?: Router;
+  seatingRouter?: Router;
+  eventWaitlistRouter?: Router;
+  waitlistRouter?: Router;
   bookingsRouter?: Router;
   paymentsRouter?: Router;
   refundsRouter?: Router;
@@ -118,6 +128,15 @@ export function createApp(deps: AppDependencies): Express {
   }
   if (deps.eventsRouter) {
     app.use('/api/events', deps.eventsRouter);
+  }
+  if (deps.seatingRouter) {
+    app.use('/api/events', deps.seatingRouter);
+  }
+  if (deps.eventWaitlistRouter) {
+    app.use('/api/events', deps.eventWaitlistRouter);
+  }
+  if (deps.waitlistRouter) {
+    app.use('/api/waitlist', deps.waitlistRouter);
   }
   if (deps.bookingsRouter) {
     app.use('/api/bookings', deps.bookingsRouter);
@@ -196,6 +215,20 @@ export function createConfiguredRuntime(options: {
   const authRouter = createIdentityRouter(identityService, authenticate);
 
   const inventoryService = new GeneralAdmissionInventoryService(options.prisma);
+  const waitlistService = new WaitlistService(
+    options.prisma,
+    inventoryService,
+    authz,
+    options.clock,
+    eventBus,
+    outboxRepository,
+    options.env.RESERVATION_TTL_SECONDS,
+  );
+  const seatingService = new SeatingService(
+    options.prisma,
+    inventoryService,
+    authz,
+  );
   const eventsRepository = new PrismaEventsRepository(options.prisma);
   const eventsService = new EventsService(
     eventsRepository,
@@ -203,12 +236,23 @@ export function createConfiguredRuntime(options: {
     authz,
     options.clock,
     eventBus,
+    waitlistService,
   );
   const eventsRouter = createEventsRouter(
     eventsService,
     authenticate,
     requireAdmin,
   );
+  const seatingRouter = createSeatingRouter(
+    seatingService,
+    authenticate,
+    requireAdmin,
+  );
+  const eventWaitlistRouter = createEventWaitlistRouter(
+    waitlistService,
+    authenticate,
+  );
+  const waitlistRouter = createWaitlistRouter(waitlistService, authenticate);
 
   const qrTokenService = new QrTokenService(options.env.QR_SIGNING_SECRET);
   const ticketingRepository = new PrismaTicketingRepository(options.prisma);
@@ -239,6 +283,7 @@ export function createConfiguredRuntime(options: {
     options.env.RESERVATION_TTL_SECONDS,
     ticketingService,
     outboxRepository,
+    waitlistService,
   );
   const bookingsRouter = createBookingsRouter(bookingsService, authenticate);
 
@@ -286,10 +331,12 @@ export function createConfiguredRuntime(options: {
     inventoryService,
     options.clock,
     eventBus,
+    waitlistService,
   );
   const outboxWorker = new OutboxWorkerService(outboxRepository, options.clock, {
     'booking.confirmed': (evt) => notificationsService.handleOutboxEvent(evt),
     'booking.cancelled': (evt) => notificationsService.handleOutboxEvent(evt),
+    'waitlist.promoted': (evt) => notificationsService.handleOutboxEvent(evt),
   });
   const worker = new BackgroundWorkerRunner(
     expiryService,
@@ -349,6 +396,9 @@ export function createConfiguredRuntime(options: {
     corsOrigin: options.env.CORS_ORIGIN,
     authRouter,
     eventsRouter,
+    seatingRouter,
+    eventWaitlistRouter,
+    waitlistRouter,
     bookingsRouter,
     paymentsRouter,
     refundsRouter,

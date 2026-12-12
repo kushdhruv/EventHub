@@ -30,6 +30,7 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
       where: { id: bookingId },
       select: {
         id: true,
+        referenceCode: true,
         userId: true,
         eventId: true,
         tickets: true,
@@ -81,8 +82,27 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
       return false;
     }
 
-    const confirmed = await this.getBookingSnapshot(bookingId, tx);
+    const confirmed = await db.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        id: true,
+        referenceCode: true,
+        userId: true,
+        eventId: true,
+        tickets: true,
+        totalPriceMinor: true,
+        currencyCode: true,
+      },
+    });
     if (confirmed) {
+      await db.eventSeat.updateMany({
+        where: { bookingId: confirmed.id, status: 'RESERVED' },
+        data: { status: 'BOOKED' },
+      });
+      await db.waitlistEntry.updateMany({
+        where: { promotedBookingId: confirmed.id, status: 'PROMOTED' },
+        data: { expiresAt: null },
+      });
       if (this.ticketingPort) {
         await this.ticketingPort.issueTicketsForBooking(
           {
@@ -102,6 +122,7 @@ export class PrismaBookingPaymentCoordinator implements BookingPaymentCoordinato
             aggregateId: confirmed.id,
             payload: {
               bookingId: confirmed.id,
+              bookingRef: confirmed.referenceCode,
               eventId: confirmed.eventId,
               userId: confirmed.userId,
               tickets: confirmed.tickets,

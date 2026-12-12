@@ -15,6 +15,8 @@ import { invalidateCachePrefix } from '../lib/query-cache';
 import type {
   CreateEventPayload,
   EventDto,
+  EventSeatDto,
+  TicketCategoryDto,
   TicketDto,
   UpdateEventPayload,
 } from '../lib/types';
@@ -25,6 +27,19 @@ interface AdminPageProps {
   onUpdateEvent: (id: string, payload: UpdateEventPayload) => Promise<EventDto>;
   onAddInventory: (id: string, additionalSeats: number) => Promise<EventDto>;
   onDeleteEvent: (id: string) => Promise<void>;
+  onCreateCategory?: (
+    eventId: string,
+    payload: {
+      name: string;
+      description?: string;
+      priceMinor: number;
+      capacity: number;
+    },
+  ) => Promise<TicketCategoryDto>;
+  onGenerateSeats?: (
+    eventId: string,
+    payload: { section?: string; rows: string[]; seatsPerRow: number },
+  ) => Promise<EventSeatDto[]>;
   onVerifyTicket?: (
     qrPayloadToken: string,
   ) => Promise<{ verified: boolean; ticket: TicketDto }>;
@@ -54,6 +69,8 @@ export function AdminPage({
   onUpdateEvent,
   onAddInventory,
   onDeleteEvent,
+  onCreateCategory,
+  onGenerateSeats,
   onVerifyTicket,
   onReconcilePayments,
   onRunBackgroundJobs,
@@ -81,6 +98,13 @@ export function AdminPage({
 
   const [qrInput, setQrInput] = useState('');
   const [verifiedTicket, setVerifiedTicket] = useState<TicketDto | null>(null);
+
+  const [tierModalEvent, setTierModalEvent] = useState<EventDto | null>(null);
+  const [tierName, setTierName] = useState('VIP Front Row');
+  const [tierPriceMajor, setTierPriceMajor] = useState('1999');
+  const [tierCapacity, setTierCapacity] = useState('20');
+  const [seatRowsCsv, setSeatRowsCsv] = useState('A,B,C');
+  const [seatsPerRowInput, setSeatsPerRowInput] = useState('6');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -225,6 +249,47 @@ export function AdminPage({
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Background check failed');
+    }
+  }
+
+  async function handleCreateTier(e: FormEvent) {
+    e.preventDefault();
+    if (!tierModalEvent || !onCreateCategory) return;
+    setError(null);
+    try {
+      const created = await onCreateCategory(tierModalEvent.id, {
+        name: tierName,
+        priceMinor: majorToMinor(Number(tierPriceMajor), tierModalEvent.currencyCode),
+        capacity: Number(tierCapacity),
+      });
+      invalidateCachePrefix('events:');
+      setNotice(`Added tier "${created.name}" (${created.capacity} seats).`);
+      setTierModalEvent(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create tier');
+    }
+  }
+
+  async function handleGenerateSeatGrid() {
+    if (!tierModalEvent || !onGenerateSeats) return;
+    setError(null);
+    const rows = seatRowsCsv
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean);
+    try {
+      const created = await onGenerateSeats(tierModalEvent.id, {
+        section: 'Main Hall',
+        rows,
+        seatsPerRow: Number(seatsPerRowInput),
+      });
+      invalidateCachePrefix('events:');
+      setNotice(`Generated ${created.length} total assigned seats for ${tierModalEvent.name}.`);
+      setTierModalEvent(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate seats');
     }
   }
 
@@ -482,6 +547,15 @@ export function AdminPage({
                   >
                     Add seats
                   </button>
+                  {(onCreateCategory || onGenerateSeats) && (
+                    <button
+                      type="button"
+                      onClick={() => setTierModalEvent(ev)}
+                      className="rounded-lg border border-[#0E5A47]/30 bg-[#ECF5F2] px-3 py-1.5 text-xs font-semibold text-[#0E5A47] hover:bg-emerald-100"
+                    >
+                      Tiers &amp; Seats
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -676,6 +750,115 @@ export function AdminPage({
               </button>
             </div>
           </form>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={tierModalEvent !== null}
+        onClose={() => setTierModalEvent(null)}
+        titleId="tier-seats-title"
+        title={tierModalEvent ? `Tiers & Seats — ${tierModalEvent.name}` : 'Tiers & Seats'}
+        subtitle="Add ticket price tiers or generate selectable row seats."
+      >
+        {tierModalEvent && (
+          <div className="space-y-5">
+            {onCreateCategory && (
+              <form onSubmit={handleCreateTier} className="space-y-3 border-b border-stone-200 pb-4">
+                <h3 className="text-sm font-bold text-stone-950">Add Ticket Tier</h3>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="tier-name" className="block text-xs font-medium text-stone-700">
+                      Tier name
+                    </label>
+                    <input
+                      id="tier-name"
+                      type="text"
+                      required
+                      value={tierName}
+                      onChange={(e) => setTierName(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tier-price" className="block text-xs font-medium text-stone-700">
+                      Price ({tierModalEvent.currencyCode})
+                    </label>
+                    <input
+                      id="tier-price"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={tierPriceMajor}
+                      onChange={(e) => setTierPriceMajor(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tier-cap" className="block text-xs font-medium text-stone-700">
+                      Capacity
+                    </label>
+                    <input
+                      id="tier-cap"
+                      type="number"
+                      min="1"
+                      required
+                      value={tierCapacity}
+                      onChange={(e) => setTierCapacity(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#0E5A47] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0A4637]"
+                >
+                  Add tier
+                </button>
+              </form>
+            )}
+
+            {onGenerateSeats && (
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-stone-950">Generate Assigned Seat Map</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="seat-rows" className="block text-xs font-medium text-stone-700">
+                      Rows (comma-separated)
+                    </label>
+                    <input
+                      id="seat-rows"
+                      type="text"
+                      value={seatRowsCsv}
+                      onChange={(e) => setSeatRowsCsv(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="seat-per-row" className="block text-xs font-medium text-stone-700">
+                      Seats per row
+                    </label>
+                    <input
+                      id="seat-per-row"
+                      type="number"
+                      min="1"
+                      max="30"
+                      value={seatsPerRowInput}
+                      onChange={(e) => setSeatsPerRowInput(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateSeatGrid()}
+                  className="rounded-lg border border-stone-900 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-900 hover:bg-stone-100"
+                >
+                  Generate seats
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </Dialog>
     </main>

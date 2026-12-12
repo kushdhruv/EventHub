@@ -221,21 +221,113 @@ async function main(): Promise<void> {
   }> = [];
 
   for (const ev of sampleEvents) {
-    const saved = await prisma.event.upsert({
-      where: { code: ev.code },
-      update: {
-        name: ev.name,
-        description: ev.description,
-        venue: ev.venue,
-        category: ev.category,
-        startsAt: ev.startsAt,
-        priceMinor: ev.priceMinor,
-        currencyCode: ev.currencyCode,
-        seatsAvailable: ev.seatsAvailable,
-      },
-      create: ev,
-    });
+      await prisma.event.upsert({
+        where: { code: ev.code },
+        update: {
+          name: ev.name,
+          description: ev.description,
+          venue: ev.venue,
+          category: ev.category,
+          startsAt: ev.startsAt,
+          priceMinor: ev.priceMinor,
+          currencyCode: ev.currencyCode,
+          seatsAvailable: ev.seatsAvailable,
+        },
+        create: ev,
+      });
+    const saved = await prisma.event.findUniqueOrThrow({ where: { code: ev.code } });
     persistedEvents.push(saved);
+  }
+
+  // Seed Ticket Categories (M12) on Jazz Night & AI Summit if not created yet
+  if (persistedEvents.length >= 8) {
+    const aiEvent = persistedEvents[0]!;
+    const jazzEvent = persistedEvents[1]!;
+    const chamberEvent = persistedEvents[7]!;
+
+    const existingJazzCats = await prisma.ticketCategory.count({
+      where: { eventId: jazzEvent.id },
+    });
+    if (existingJazzCats === 0) {
+      await prisma.ticketCategory.createMany({
+        data: [
+          {
+            eventId: jazzEvent.id,
+            name: 'VIP Lounge Table',
+            description: 'Front-stage candlelit table with welcome drink',
+            priceMinor: 199900,
+            currencyCode: 'INR',
+            capacity: 4,
+            seatsAvailable: 2,
+          },
+          {
+            eventId: jazzEvent.id,
+            name: 'Main Courtyard',
+            description: 'Acoustic courtyard seating near the quartet',
+            priceMinor: 119900,
+            currencyCode: 'INR',
+            capacity: 6,
+            seatsAvailable: 6,
+          },
+        ],
+      });
+    }
+
+    const existingAiCats = await prisma.ticketCategory.count({
+      where: { eventId: aiEvent.id },
+    });
+    if (existingAiCats === 0) {
+      await prisma.ticketCategory.createMany({
+        data: [
+          {
+            eventId: aiEvent.id,
+            name: 'Full Builder Pass',
+            description: 'All talks, live demos, lunch, and workshop track',
+            priceMinor: 149900,
+            currencyCode: 'INR',
+            capacity: 74,
+            seatsAvailable: 74,
+          },
+          {
+            eventId: aiEvent.id,
+            name: 'Indie & Student Pass',
+            description: 'Main stage auditorium seating for students & solo builders',
+            priceMinor: 79900,
+            currencyCode: 'INR',
+            capacity: 20,
+            seatsAvailable: 20,
+          },
+        ],
+      });
+    }
+
+    // Seed assigned seat map (Rows A-C, 6 seats per row = 18 seats) for Chamber Strings
+    const existingSeats = await prisma.eventSeat.count({
+      where: { eventId: chamberEvent.id },
+    });
+    if (existingSeats === 0) {
+      const seatRows: Array<{
+        eventId: string;
+        section: string;
+        rowLabel: string;
+        seatNumber: number;
+        seatCode: string;
+        status: 'AVAILABLE' | 'BOOKED';
+      }> = [];
+      for (const rowLabel of ['A', 'B', 'C']) {
+        for (let num = 1; num <= 6; num += 1) {
+          seatRows.push({
+            eventId: chamberEvent.id,
+            section: 'Main Hall',
+            rowLabel,
+            seatNumber: num,
+            seatCode: `${rowLabel}${num}`,
+            status: rowLabel === 'A' && (num === 3 || num === 4) ? 'BOOKED' : 'AVAILABLE',
+          });
+        }
+      }
+      await prisma.eventSeat.createMany({ data: seatRows });
+    }
   }
 
   // Seed sample bookings, QR passes, and notifications for the demo attendee if none exist yet
@@ -250,11 +342,13 @@ async function main(): Promise<void> {
 
     const confirmedBooking = await prisma.booking.create({
       data: {
+        referenceCode: 'EH-8K4M2P',
         userId: attendee.id,
         eventId: jazzEvent.id,
+        categoryName: 'VIP Lounge Table',
         tickets: 2,
-        unitPriceMinor: jazzEvent.priceMinor,
-        totalPriceMinor: jazzEvent.priceMinor * 2,
+        unitPriceMinor: 199900,
+        totalPriceMinor: 399800,
         currencyCode: jazzEvent.currencyCode,
         status: 'CONFIRMED',
         bookedAt: new Date(now - 3_600_000),
@@ -287,8 +381,10 @@ async function main(): Promise<void> {
 
     const reservedBooking = await prisma.booking.create({
       data: {
+        referenceCode: 'EH-3N7W9Q',
         userId: attendee.id,
         eventId: techEvent.id,
+        categoryName: 'Full Builder Pass',
         tickets: 1,
         unitPriceMinor: techEvent.priceMinor,
         totalPriceMinor: techEvent.priceMinor,
@@ -301,6 +397,7 @@ async function main(): Promise<void> {
 
     await prisma.booking.create({
       data: {
+        referenceCode: 'EH-5V2R6J',
         userId: attendee.id,
         eventId: artEvent.id,
         tickets: 1,
@@ -321,7 +418,7 @@ async function main(): Promise<void> {
           channel: 'EMAIL',
           recipient: attendee.email,
           subject: 'Your passes for Moonlight Jazz & Vinyl Listening Night are ready',
-          body: `Hi ${attendee.name}, 2 ticket(s) for ${jazzEvent.name} are confirmed. Show your QR pass at Royal Opera House, Mumbai.`,
+          body: `Hi ${attendee.name}, your booking #EH-8K4M2P for 2 ticket(s) is confirmed. Show your QR pass at Royal Opera House, Mumbai.`,
           status: 'SENT',
           deduplicationKey: `seed:${confirmedBooking.id}:confirmed`,
           sentAt: new Date(now - 3_590_000),
@@ -332,7 +429,7 @@ async function main(): Promise<void> {
           channel: 'EMAIL',
           recipient: attendee.email,
           subject: '15-minute seat hold started for AI Builders Summit',
-          body: `Hi ${attendee.name}, we are holding 1 seat for ${techEvent.name}. Finish payment in My Bookings before your timer ends.`,
+          body: `Hi ${attendee.name}, we are holding 1 seat (#EH-3N7W9Q) for ${techEvent.name}. Finish payment in My Bookings before your timer ends.`,
           status: 'SENT',
           deduplicationKey: `seed:${reservedBooking.id}:reserved`,
           sentAt: new Date(now - 115_000),

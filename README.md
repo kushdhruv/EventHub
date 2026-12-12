@@ -2,7 +2,7 @@
 
 EventHub is a modular-monolith event discovery and ticket booking platform built with **Node.js, TypeScript, Express, PostgreSQL, Prisma, React, Vite, and Tailwind CSS** using strict **Test-Driven Development (Red → Green → Refactor)**.
 
-Stage 1–3 deliver authentication, event discovery & management, concurrency-safe bookings, temporary seat holds, payment lifecycles & webhooks, idempotent refunds, signed QR passes, and outbox-backed notifications while maintaining clean modular boundaries for future expansion.
+Stage 1–4 (M1–M12) deliver authentication, event discovery & management, concurrency-safe bookings, temporary seat holds, payment lifecycles & webhooks, idempotent refunds, signed QR passes, outbox-backed notifications, ticket tiers, assigned seat selection, and waitlists while maintaining clean modular boundaries for future expansion.
 
 ---
 
@@ -142,6 +142,12 @@ npm run build
 | `GET` | `/api/bookings/:id/tickets` | Bearer JWT + Owner/Admin | List individually issued tickets (`uniqueTicketCode`, signed QR token) |
 | `POST` | `/api/tickets/verify` | `ADMIN` (DB-verified) | Verify HMAC QR payload and atomically mark ticket `USED` |
 | `GET` | `/api/notifications` | Bearer JWT | List caller's email/SMS notification delivery history |
+| `GET` | `/api/events/:id/options` | Bearer JWT | List event ticket categories (price tiers) & assigned seat map |
+| `POST` | `/api/events/:id/categories` | `ADMIN` (DB-verified) | Create ticket tier with capacity & price |
+| `POST` | `/api/events/:id/seats/generate` | `ADMIN` (DB-verified) | Generate numbered assigned seats for an event |
+| `POST` | `/api/events/:id/waitlist` | Bearer JWT | Join sold-out event waitlist (`409` if seats open or duplicate) |
+| `GET` | `/api/waitlist` | Bearer JWT | List caller's waitlist entries and queue positions |
+| `DELETE` | `/api/waitlist/:id` | Bearer JWT + Owner | Leave an active waitlist queue |
 
 ---
 
@@ -160,7 +166,7 @@ npm run build
 ## Verified Test & Coverage Report
 
 - **Backend (`vitest run --coverage` against isolated `eventhub_test` PostgreSQL 16 DB):**
-  - **29 test files passed, 81 tests passed** (Stage 1 + Stage 2 M9–M10 + Stage 3 M11 + Hardening Unit, Integration, Load/Concurrency suites).
+  - **30 test files passed, 85 tests passed** (Stage 1 M1–M8 + Stage 2 M9–M10 + Stage 3 M11 + M12 Tiers/Seats/Waitlists + Hardening Unit, Integration, Load/Concurrency suites).
   - **Overall Backend Line/Statement Coverage:** **91.62%** (target: ≥ 90%), **Branch:** **81.25%**, **Function:** **97.07%**.
     - `bookings` module: `97.25%` (`booking-payment-coordinator.ts`: `100%`)
     - `ticketing` module: `95.5%`
@@ -174,7 +180,7 @@ npm run build
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
   - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**; 15 concurrent duplicate payment initiations and 10 duplicate refund requests each produced **1** record with zero `500` errors.
 - **Frontend (`vitest run` + `vite build`):**
-  - **8 test files passed, 13 tests passed** (Vitest + React Testing Library + jsdom).
+  - **9 test files passed, 15 tests passed** (Vitest + React Testing Library + jsdom).
 - **Live Docker Load Benchmark (`p50` / `p90` / `p99` after Argon2id, `pg_trgm`, pool tuning, background worker):**
   - `GET /api/events` (`c=25`, `n=200`): **234.17 RPS**, p50 `90.67 ms`, p90 `155.92 ms`, p99 `225.42 ms` (`200/200` `200 OK`)
   - `POST /api/auth/login` (`c=10`, `n=40`): **86.84 RPS**, p50 `97.53 ms`, p90 `137.37 ms`, p99 `171.73 ms` (`40/40` `200 OK`)

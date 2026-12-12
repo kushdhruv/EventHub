@@ -1,5 +1,6 @@
 import type { BookingStatus, PrismaClient } from '@prisma/client';
 import { Prisma } from '@prisma/client';
+import { generateBookingReference } from '../../shared/references/booking-reference';
 import type { PrismaTx } from '../inventory/inventory.service';
 
 export interface BookingEventSummary {
@@ -13,8 +14,12 @@ export interface BookingEventSummary {
 
 export interface BookingRecord {
   id: string;
+  referenceCode: string | null;
   userId: string;
   eventId: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  seatLabels: string[];
   tickets: number;
   unitPriceMinor: number;
   totalPriceMinor: number;
@@ -30,8 +35,12 @@ export interface BookingWithEventRecord extends BookingRecord {
 }
 
 export interface CreateBookingData {
+  referenceCode?: string;
   userId: string;
   eventId: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  seatLabels?: string[];
   tickets: number;
   unitPriceMinor: number;
   totalPriceMinor: number;
@@ -64,6 +73,11 @@ export interface BookingsRepository {
     cancelledAt: Date,
     tx?: PrismaTx,
   ): Promise<BookingWithEventRecord | null>;
+  setSeatLabels?(
+    id: string,
+    seatLabels: string[],
+    tx?: PrismaTx,
+  ): Promise<BookingWithEventRecord>;
   findIdempotencyRecord(
     userId: string,
     key: string,
@@ -114,8 +128,14 @@ export class PrismaBookingsRepository implements BookingsRepository {
   ): Promise<BookingWithEventRecord> {
     return this.client(tx).booking.create({
       data: {
+        referenceCode: data.referenceCode ?? generateBookingReference(),
         userId: data.userId,
         eventId: data.eventId,
+        ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
+        ...(data.categoryName !== undefined
+          ? { categoryName: data.categoryName }
+          : {}),
+        ...(data.seatLabels !== undefined ? { seatLabels: data.seatLabels } : {}),
         tickets: data.tickets,
         unitPriceMinor: data.unitPriceMinor,
         totalPriceMinor: data.totalPriceMinor,
@@ -166,6 +186,18 @@ export class PrismaBookingsRepository implements BookingsRepository {
       return null;
     }
     return this.findByIdWithEvent(id, tx);
+  }
+
+  async setSeatLabels(
+    id: string,
+    seatLabels: string[],
+    tx?: PrismaTx,
+  ): Promise<BookingWithEventRecord> {
+    return this.client(tx).booking.update({
+      where: { id },
+      data: { seatLabels },
+      include: { event: { select: EVENT_SUMMARY_SELECT } },
+    });
   }
 
   async findIdempotencyRecord(

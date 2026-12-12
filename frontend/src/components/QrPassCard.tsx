@@ -102,15 +102,6 @@ export function QrPassCard({ ticket }: QrPassCardProps) {
             )}
           </button>
         </div>
-
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[11px] font-medium text-stone-500 hover:text-stone-700">
-            View gate token string
-          </summary>
-          <p className="mt-1 break-all rounded border border-stone-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-stone-600">
-            {ticket.qrPayloadToken}
-          </p>
-        </details>
       </div>
     </div>
   );
