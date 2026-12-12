@@ -47,6 +47,13 @@ import { createRefundsRouter } from './modules/refunds/refunds.routes';
 import { RefundsService } from './modules/refunds/refunds.service';
 import { createSeatingRouter } from './modules/seating/seating.routes';
 import { SeatingService } from './modules/seating/seating.service';
+import { createAnalyticsRouter, createRecommendationsRouter } from './modules/analytics/analytics.routes';
+import { AnalyticsService } from './modules/analytics/analytics.service';
+import {
+  createExternalIdentityRouter,
+  DemoSignedExternalAuthAdapter,
+  ExternalIdentityService,
+} from './modules/identity/external-identity';
 import { QrTokenService } from './modules/ticketing/qr-token';
 import { PrismaTicketingRepository } from './modules/ticketing/ticketing.repository';
 import {
@@ -55,6 +62,7 @@ import {
 } from './modules/ticketing/ticketing.routes';
 import { TicketingService } from './modules/ticketing/ticketing.service';
 import { PrismaUsersRepository } from './modules/users/users.repository';
+import { createUsersRouter } from './modules/users/users.routes';
 import { UsersService } from './modules/users/users.service';
 import {
   createEventWaitlistRouter,
@@ -72,6 +80,10 @@ import {
 import { PrismaOutboxRepository } from './shared/events/outbox.repository';
 import { OutboxWorkerService } from './shared/events/outbox-worker.service';
 import type { AppLogger } from './shared/logging/logger';
+import {
+  createCurrenciesRouter,
+  CurrencyService,
+} from './shared/money/currency.service';
 import { BackgroundWorkerRunner } from './worker/background-worker';
 
 export interface AppDependencies {
@@ -80,7 +92,12 @@ export interface AppDependencies {
   checkDatabase: () => Promise<boolean>;
   corsOrigin: string;
   authRouter?: Router;
+  externalIdentityRouter?: Router;
+  usersRouter?: Router;
+  currenciesRouter?: Router;
+  recommendationsRouter?: Router;
   eventsRouter?: Router;
+  analyticsRouter?: Router;
   seatingRouter?: Router;
   eventWaitlistRouter?: Router;
   waitlistRouter?: Router;
@@ -119,6 +136,20 @@ export function createApp(deps: AppDependencies): Express {
 
   app.get('/health', createHealthHandler(deps.clock, deps.checkDatabase));
 
+  if (deps.currenciesRouter) {
+    app.use('/api/currencies', deps.currenciesRouter);
+  }
+  if (deps.externalIdentityRouter) {
+    if (deps.authRateLimiter) {
+      app.use(
+        '/api/auth/external',
+        deps.authRateLimiter,
+        deps.externalIdentityRouter,
+      );
+    } else {
+      app.use('/api/auth/external', deps.externalIdentityRouter);
+    }
+  }
   if (deps.authRouter) {
     if (deps.authRateLimiter) {
       app.use('/api/auth', deps.authRateLimiter, deps.authRouter);
@@ -126,8 +157,17 @@ export function createApp(deps: AppDependencies): Express {
       app.use('/api/auth', deps.authRouter);
     }
   }
+  if (deps.usersRouter) {
+    app.use('/api/users', deps.usersRouter);
+  }
+  if (deps.recommendationsRouter) {
+    app.use('/api/events', deps.recommendationsRouter);
+  }
   if (deps.eventsRouter) {
     app.use('/api/events', deps.eventsRouter);
+  }
+  if (deps.analyticsRouter) {
+    app.use('/api/analytics', deps.analyticsRouter);
   }
   if (deps.seatingRouter) {
     app.use('/api/events', deps.seatingRouter);
@@ -213,6 +253,23 @@ export function createConfiguredRuntime(options: {
     identityService,
   );
   const authRouter = createIdentityRouter(identityService, authenticate);
+  const externalAdapter = new DemoSignedExternalAuthAdapter(
+    options.env.JWT_SECRET,
+    options.clock,
+  );
+  const externalIdentityService = new ExternalIdentityService(
+    options.prisma,
+    externalAdapter,
+    tokenService,
+  );
+  const externalIdentityRouter = createExternalIdentityRouter(
+    externalIdentityService,
+    externalAdapter,
+    authenticate,
+  );
+  const usersRouter = createUsersRouter(usersService, authenticate);
+  const currencyService = new CurrencyService();
+  const currenciesRouter = createCurrenciesRouter(currencyService);
 
   const inventoryService = new GeneralAdmissionInventoryService(options.prisma);
   const waitlistService = new WaitlistService(
@@ -237,6 +294,39 @@ export function createConfiguredRuntime(options: {
     options.clock,
     eventBus,
     waitlistService,
+    currencyService,
+  );
+  const analyticsService = new AnalyticsService(
+    options.prisma,
+    authz,
+    options.clock,
+    currencyService,
+  );
+  eventBus.subscribe?.('booking.confirmed', async (ev) => {
+    await analyticsService.recordDomainAnalytics({
+      eventType: 'BOOKING_CONFIRMED',
+      userId: ev.payload.userId,
+      eventId: ev.payload.eventId,
+      tickets: ev.payload.tickets,
+      totalPriceMinor: ev.payload.totalPriceMinor,
+    });
+  });
+  eventBus.subscribe?.('booking.cancelled', async (ev) => {
+    await analyticsService.recordDomainAnalytics({
+      eventType: 'BOOKING_CANCELLED',
+      userId: ev.payload.userId,
+      eventId: ev.payload.eventId,
+      tickets: ev.payload.restoredTickets,
+    });
+  });
+  const analyticsRouter = createAnalyticsRouter(
+    analyticsService,
+    authenticate,
+    requireAdmin,
+  );
+  const recommendationsRouter = createRecommendationsRouter(
+    analyticsService,
+    authenticate,
   );
   const eventsRouter = createEventsRouter(
     eventsService,
@@ -395,7 +485,12 @@ export function createConfiguredRuntime(options: {
     checkDatabase: () => checkDatabaseHealth(options.prisma),
     corsOrigin: options.env.CORS_ORIGIN,
     authRouter,
+    externalIdentityRouter,
+    usersRouter,
+    currenciesRouter,
+    recommendationsRouter,
     eventsRouter,
+    analyticsRouter,
     seatingRouter,
     eventWaitlistRouter,
     waitlistRouter,

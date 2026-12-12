@@ -51,7 +51,7 @@ export class IdentityService {
   async login(input: LoginInput): Promise<AuthResult> {
     const email = normalizeEmail(input.email);
     const user = await this.usersService.findByEmail(email);
-    if (!user) {
+    if (!user || !user.passwordHash) {
       throw new UnauthorizedError('Invalid email or password');
     }
 

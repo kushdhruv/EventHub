@@ -31,11 +31,16 @@ import type {
   EventOptionsDto,
   EventSeatDto,
   PaginatedEventsDto,
+  RecommendationItemDto,
   SearchEventsParams,
 } from '../lib/types';
 
 interface EventsPageProps {
+  preferredCurrency?: string;
+  onChangeCurrency?: (currencyCode: string) => Promise<void>;
   onSearch: (params: SearchEventsParams) => Promise<PaginatedEventsDto>;
+  onLoadRecommendations?: (displayCurrency?: string) => Promise<RecommendationItemDto[]>;
+  onTrackView?: (eventId: string, category: string) => void;
   onLoadOptions?: (eventId: string) => Promise<EventOptionsDto>;
   onBook: (
     eventId: string,
@@ -78,12 +83,18 @@ function formatDateBadge(iso: string) {
 }
 
 export function EventsPage({
+  preferredCurrency = 'INR',
+  onChangeCurrency,
   onSearch,
+  onLoadRecommendations,
+  onTrackView,
   onLoadOptions,
   onBook,
   onReserve,
   onJoinWaitlist,
 }: EventsPageProps) {
+  const [displayCurrency, setDisplayCurrency] = useState(preferredCurrency);
+  const [recommendations, setRecommendations] = useState<RecommendationItemDto[]>([]);
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
   const [venue, setVenue] = useState('');
@@ -106,8 +117,17 @@ export function EventsPage({
         maxPrice: debouncedMaxPrice.trim(),
         sortBy,
         page,
+        displayCurrency,
       })}`,
-    [debouncedQ, debouncedCategory, debouncedVenue, debouncedMaxPrice, sortBy, page],
+    [
+      debouncedQ,
+      debouncedCategory,
+      debouncedVenue,
+      debouncedMaxPrice,
+      sortBy,
+      page,
+      displayCurrency,
+    ],
   );
 
   const [events, setEvents] = useState<EventDto[]>(
@@ -180,6 +200,9 @@ export function EventsPage({
           ...(debouncedCategory.trim() ? { category: debouncedCategory.trim() } : {}),
           ...(debouncedVenue.trim() ? { venue: debouncedVenue.trim() } : {}),
           ...(parsedMax !== undefined ? { maxPriceMinor: parsedMax } : {}),
+          ...(displayCurrency && displayCurrency !== 'INR'
+            ? { displayCurrency }
+            : {}),
           sortBy,
           sortOrder: 'asc',
           page: targetPage,
@@ -203,12 +226,35 @@ export function EventsPage({
       debouncedVenue,
       debouncedMaxPrice,
       sortBy,
+      displayCurrency,
     ],
   );
 
   useEffect(() => {
     void loadEvents(page);
   }, [loadEvents, page]);
+
+  useEffect(() => {
+    if (!onLoadRecommendations) return;
+    let active = true;
+    onLoadRecommendations(displayCurrency !== 'INR' ? displayCurrency : undefined)
+      .then((items) => {
+        if (active) setRecommendations(items);
+      })
+      .catch(() => {
+        if (active) setRecommendations([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [onLoadRecommendations, displayCurrency]);
+
+  async function handleCurrencySelect(nextCode: string) {
+    setDisplayCurrency(nextCode);
+    if (onChangeCurrency) {
+      await onChangeCurrency(nextCode).catch(() => undefined);
+    }
+  }
 
   async function openBookingDialog(event: EventDto) {
     setSelectedEvent(event);
@@ -218,6 +264,7 @@ export function EventsPage({
     setEventOptions({ categories: [], seats: [] });
     setIdempotencyKey(crypto.randomUUID());
     setBookingError(null);
+    onTrackView?.(event.id, event.category);
 
     if (onLoadOptions) {
       try {
@@ -370,15 +417,72 @@ export function EventsPage({
             Pick an event, see open seats right away, and get your QR pass on your phone.
           </p>
         </div>
-        {revalidating && !initialLoading && (
-          <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[#0E5A47]" />
-            Updating seats
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {revalidating && !initialLoading && (
+            <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#0E5A47]" />
+              Updating seats
+            </span>
+          )}
+          <label htmlFor="display-currency" className="sr-only">
+            Display currency
+          </label>
+          <select
+            id="display-currency"
+            aria-label="Display currency"
+            value={displayCurrency}
+            onChange={(e) => void handleCurrencySelect(e.target.value)}
+            className="rounded-full border border-stone-200 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-stone-800 focus:border-[#0E5A47] focus:outline-none"
+          >
+            <option value="INR">INR (₹)</option>
+            <option value="USD">USD ($)</option>
+            <option value="EUR">EUR (€)</option>
+            <option value="GBP">GBP (£)</option>
+            <option value="JPY">JPY (¥)</option>
+          </select>
+        </div>
       </div>
 
       <StatusBanner notice={notice} error={error} />
+
+      {recommendations.length > 0 && (
+        <section aria-label="Recommended events" className="mb-6">
+          <div className="mb-2.5 flex items-center gap-1.5">
+            <Sparkles className="h-4 w-4 text-[#0E5A47]" />
+            <h2 className="text-sm font-bold text-stone-950">Picked for You</h2>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {recommendations.slice(0, 3).map(({ event: rec, reason }) => (
+              <div
+                key={rec.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-white p-3.5"
+              >
+                <div className="min-w-0">
+                  <span className="inline-block rounded-full bg-[#ECF5F2] px-2 py-0.5 text-[10px] font-semibold text-[#0E5A47]">
+                    {reason}
+                  </span>
+                  <h3 className="mt-1 truncate text-sm font-bold text-stone-950">
+                    {rec.name}
+                  </h3>
+                  <p className="mt-0.5 font-mono text-xs font-semibold text-stone-700">
+                    {formatMinorMoney(
+                      rec.displayPriceMinor ?? rec.priceMinor,
+                      rec.displayCurrencyCode ?? rec.currencyCode,
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openBookingDialog(rec)}
+                  className="shrink-0 rounded-lg bg-[#0E5A47] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A4637]"
+                >
+                  Book
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section aria-label="Search and filter events" className="mb-6 space-y-3">
         <div className="flex flex-wrap gap-2">
@@ -607,8 +711,17 @@ export function EventsPage({
                   <div className="mt-5 flex items-center justify-between gap-3 border-t border-stone-100 pt-4">
                     <div>
                       <p className="font-mono text-lg font-bold tabular-nums text-stone-950">
-                        {formatMinorMoney(ev.priceMinor, ev.currencyCode)}
+                        {formatMinorMoney(
+                          ev.displayPriceMinor ?? ev.priceMinor,
+                          ev.displayCurrencyCode ?? ev.currencyCode,
+                        )}
                       </p>
+                      {ev.displayCurrencyCode &&
+                        ev.displayCurrencyCode !== ev.currencyCode && (
+                          <p className="font-mono text-[10px] text-stone-500">
+                            Charged in {ev.currencyCode}
+                          </p>
+                        )}
                       <p
                         className={`mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium tabular-nums ${
                           soldOut

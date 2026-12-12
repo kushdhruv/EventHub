@@ -57,13 +57,14 @@ enum NotificationStatus {
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  name         String
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  role         UserRole @default(USER)
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                String   @id @default(uuid()) @db.Uuid
+  name              String
+  email             String   @unique
+  passwordHash      String?  @map("password_hash")
+  role              UserRole @default(USER)
+  preferredCurrency String   @default("INR") @map("preferred_currency") @db.VarChar(3)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   createdEvents      Event[]             @relation("EventCreator")
   bookings           Booking[]
@@ -71,6 +72,8 @@ model User {
   tickets            Ticket[]
   notifications      Notification[]
   waitlistEntries    WaitlistEntry[]
+  externalIdentities ExternalIdentity[]
+  analyticsEvents    AnalyticsEvent[]
 
   @@map("users")
 }
@@ -95,8 +98,9 @@ model Event {
   bookings        Booking[]
   tickets         Ticket[]
   ticketCategories TicketCategory[]
-  seats           EventSeat[]
-  waitlistEntries WaitlistEntry[]
+  seats            EventSeat[]
+  waitlistEntries  WaitlistEntry[]
+  analyticsEvents  AnalyticsEvent[]
 
   @@index([startsAt])
   @@index([category])
@@ -352,4 +356,39 @@ model WaitlistEntry {
   @@index([eventId, status, createdAt])
   @@index([userId, createdAt(sort: Desc)])
   @@map("waitlist_entries")
+}
+
+model ExternalIdentity {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  provider        String
+  providerSubject String   @map("provider_subject")
+  providerEmail   String?  @map("provider_email")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerSubject])
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("external_identities")
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventType String   @map("event_type")
+  userId    String?  @map("user_id") @db.Uuid
+  eventId   String?  @map("event_id") @db.Uuid
+  category  String?
+  queryText String?  @map("query_text")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([eventType, createdAt])
+  @@index([eventId, eventType])
+  @@index([userId, createdAt])
+  @@map("analytics_events")
 }

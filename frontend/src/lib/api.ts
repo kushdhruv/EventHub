@@ -1,12 +1,15 @@
 import type {
+  AnalyticsSummaryDto,
   BookingDto,
   CreateEventPayload,
   EventDto,
   EventOptionsDto,
   EventSeatDto,
+  ExternalProvider,
   NotificationDto,
   PaginatedEventsDto,
   PaymentDto,
+  RecommendationItemDto,
   RefundDto,
   SearchEventsParams,
   TicketCategoryDto,
@@ -364,5 +367,62 @@ export const apiClient = {
       method: 'POST',
       token,
     });
+  },
+
+  async externalDemoLogin(
+    provider: ExternalProvider,
+    profile: { providerSubject: string; email: string; name: string },
+  ) {
+    const tokenRes = await requestJson<{ idToken: string }>(
+      '/auth/external/demo-token',
+      {
+        method: 'POST',
+        body: { provider, ...profile },
+      },
+    );
+    return requestJson<{ user: UserDto; token: string }>('/auth/external', {
+      method: 'POST',
+      body: { provider, idToken: tokenRes.idToken },
+    });
+  },
+
+  async updatePreferredCurrency(token: string, preferredCurrency: string) {
+    const res = await requestJson<{ user: UserDto }>('/users/me/preferences', {
+      method: 'PATCH',
+      token,
+      body: { preferredCurrency },
+    });
+    return res.user;
+  },
+
+  async getRecommendations(token: string, displayCurrency?: string) {
+    const qs = displayCurrency
+      ? `?displayCurrency=${encodeURIComponent(displayCurrency)}`
+      : '';
+    const res = await requestJson<{ items: RecommendationItemDto[] }>(
+      `/events/recommendations${qs}`,
+      { token },
+    );
+    return res.items;
+  },
+
+  async trackAnalytics(
+    token: string,
+    payload: {
+      eventType: 'EVENT_IMPRESSION' | 'EVENT_VIEW' | 'SEARCH_QUERY';
+      eventId?: string;
+      category?: string;
+      queryText?: string;
+    },
+  ) {
+    await requestJson<void>('/analytics/track', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+  },
+
+  async getAnalyticsSummary(token: string) {
+    return requestJson<AnalyticsSummaryDto>('/analytics/summary', { token });
   },
 };

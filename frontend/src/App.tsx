@@ -76,6 +76,22 @@ export function App() {
     completeAuth(await apiClient.register(input));
   }
 
+  async function handleExternalLogin(provider: 'GOOGLE' | 'GITHUB') {
+    const profile =
+      provider === 'GOOGLE'
+        ? {
+            providerSubject: 'google-demo-1001',
+            email: 'explorer.google@eventhub.local',
+            name: 'Rohan Kapoor',
+          }
+        : {
+            providerSubject: 'github-demo-2001',
+            email: 'builder.github@eventhub.local',
+            name: 'Meera Iyer',
+          };
+    completeAuth(await apiClient.externalDemoLogin(provider, profile));
+  }
+
   if (initializing) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#FAF9F6] p-6 text-sm text-stone-600">
@@ -85,7 +101,13 @@ export function App() {
   }
 
   if (!token || !user) {
-    return <AuthPage onLogin={handleLogin} onRegister={handleRegister} />;
+    return (
+      <AuthPage
+        onLogin={handleLogin}
+        onRegister={handleRegister}
+        onExternalLogin={handleExternalLogin}
+      />
+    );
   }
 
   return (
@@ -97,7 +119,27 @@ export function App() {
             path="/"
             element={
               <EventsPage
+                preferredCurrency={user.preferredCurrency ?? 'INR'}
+                onChangeCurrency={async (nextCurrency) => {
+                  const updated = await apiClient.updatePreferredCurrency(
+                    token,
+                    nextCurrency,
+                  );
+                  setUser(updated);
+                }}
                 onSearch={(params) => apiClient.searchEvents(token, params)}
+                onLoadRecommendations={(currency) =>
+                  apiClient.getRecommendations(token, currency)
+                }
+                onTrackView={(eventId, category) =>
+                  apiClient
+                    .trackAnalytics(token, {
+                      eventType: 'EVENT_VIEW',
+                      eventId,
+                      category,
+                    })
+                    .catch(() => undefined)
+                }
                 onLoadOptions={(eventId) =>
                   apiClient.getEventOptions(token, eventId)
                 }
@@ -185,6 +227,9 @@ export function App() {
                   }
                   onGenerateSeats={(eventId, payload) =>
                     apiClient.generateSeats(token, eventId, payload)
+                  }
+                  onLoadAnalyticsSummary={() =>
+                    apiClient.getAnalyticsSummary(token)
                   }
                   onVerifyTicket={(qrPayloadToken) =>
                     apiClient.verifyTicket(token, qrPayloadToken)

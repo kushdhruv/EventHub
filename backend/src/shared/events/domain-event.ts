@@ -111,6 +111,7 @@ export type DomainEventHandler<T extends DomainEventType = DomainEventType> = (
 
 export interface DomainEventPublisher {
   publish<T extends DomainEventType>(event: DomainEvent<T>): Promise<void>;
+  subscribe?<T extends DomainEventType>(type: T, handler: DomainEventHandler<T>): void;
 }
 
 /**

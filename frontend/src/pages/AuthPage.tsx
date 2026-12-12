@@ -8,6 +8,7 @@ interface AuthPageProps {
     email: string;
     password: string;
   }) => Promise<void>;
+  onExternalLogin?: (provider: 'GOOGLE' | 'GITHUB') => Promise<void>;
 }
 
 const HIGHLIGHTS = [
@@ -28,7 +29,11 @@ const HIGHLIGHTS = [
   },
 ];
 
-export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
+export function AuthPage({
+  onLogin,
+  onRegister,
+  onExternalLogin,
+}: AuthPageProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -236,6 +241,32 @@ export function AuthPage({ onLogin, onRegister }: AuthPageProps) {
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>
+
+            {onExternalLogin && (
+              <div className="mt-5 border-t border-stone-200 pt-5">
+                <p className="mb-3 text-center text-xs font-medium text-stone-500">
+                  Or quick sign in with
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void onExternalLogin('GOOGLE')}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    Continue with Google
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void onExternalLogin('GITHUB')}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    Continue with GitHub
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </div>

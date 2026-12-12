@@ -87,6 +87,7 @@ export const searchEventsQuerySchema = z.object({
     .enum(['startsAt', 'priceMinor', 'name', 'createdAt'])
     .default('startsAt'),
   sortOrder: z.enum(['asc', 'desc']).default('asc'),
+  displayCurrency: currencySchema.optional(),
 });
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;

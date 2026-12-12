@@ -2,7 +2,7 @@
 
 EventHub is a modular-monolith event discovery and ticket booking platform built with **Node.js, TypeScript, Express, PostgreSQL, Prisma, React, Vite, and Tailwind CSS** using strict **Test-Driven Development (Red → Green → Refactor)**.
 
-Stage 1–4 (M1–M12) deliver authentication, event discovery & management, concurrency-safe bookings, temporary seat holds, payment lifecycles & webhooks, idempotent refunds, signed QR passes, outbox-backed notifications, ticket tiers, assigned seat selection, and waitlists while maintaining clean modular boundaries for future expansion.
+Stage 1–4 & Expansion Milestones (M1–M12, M14–M15) deliver authentication, multi-provider external identity linking, event discovery & management, concurrency-safe bookings, temporary seat holds, payment lifecycles & webhooks, idempotent refunds, signed QR passes, outbox-backed notifications, ticket tiers, assigned seat selection, waitlists, multi-currency display conversion, and personalized recommendations + analytics while maintaining clean modular boundaries.
 
 ---
 
@@ -148,6 +148,16 @@ npm run build
 | `POST` | `/api/events/:id/waitlist` | Bearer JWT | Join sold-out event waitlist (`409` if seats open or duplicate) |
 | `GET` | `/api/waitlist` | Bearer JWT | List caller's waitlist entries and queue positions |
 | `DELETE` | `/api/waitlist/:id` | Bearer JWT + Owner | Leave an active waitlist queue |
+| `GET` | `/api/currencies` | Public | List supported currencies and display conversion rates (M14) |
+| `PATCH` | `/api/users/me/preferences` | Bearer JWT | Persist user's `preferredCurrency` setting (M14) |
+| `POST` | `/api/auth/external/demo-token` | Public | Issue signed demo OAuth token (`GOOGLE` / `GITHUB`) (M14) |
+| `POST` | `/api/auth/external` | Public | Sign in by immutable `(provider, subject)`; rejects unlinked email collisions with `409` (M14) |
+| `GET` | `/api/auth/external` | Bearer JWT | List linked external identities for caller (M14) |
+| `POST` | `/api/auth/external/link` | Bearer JWT | Explicitly link an external provider to authenticated account (M14) |
+| `DELETE` | `/api/auth/external/:provider` | Bearer JWT | Unlink external identity (blocks removing sole passwordless auth method) (M14) |
+| `GET` | `/api/events/recommendations` | Bearer JWT | Personalized upcoming event picks based on category affinity, popularity & scarcity (M15) |
+| `POST` | `/api/analytics/track` | Bearer JWT | Record privacy-safe interaction analytics (`EVENT_IMPRESSION`, `EVENT_VIEW`, `SEARCH_QUERY`) (M15) |
+| `GET` | `/api/analytics/summary` | `ADMIN` (DB-verified) | Admin funnel conversion metrics and category revenue breakdown (M15) |
 
 ---
 
@@ -165,9 +175,9 @@ npm run build
 
 ## Verified Test & Coverage Report
 
-- **Backend (`vitest run --coverage` against isolated `eventhub_test` PostgreSQL 16 DB):**
-  - **30 test files passed, 85 tests passed** (Stage 1 M1–M8 + Stage 2 M9–M10 + Stage 3 M11 + M12 Tiers/Seats/Waitlists + Hardening Unit, Integration, Load/Concurrency suites).
-  - **Overall Backend Line/Statement Coverage:** **91.62%** (target: ≥ 90%), **Branch:** **81.25%**, **Function:** **97.07%**.
+- **Backend (`vitest run` against isolated `eventhub_test` PostgreSQL 16 DB):**
+  - **31 test files passed, 88 tests passed** (Stage 1 M1–M8 + Stage 2 M9–M10 + Stage 3 M11 + M12 Tiers/Seats/Waitlists + M14 Multi-Currency & External Identity + M15 Analytics & Recommendations + Hardening Unit, Integration, Load/Concurrency suites).
+  - **Stage 1–4 Measured Line/Statement Coverage:** **91.62%** (target: ≥ 90%), **Branch:** **81.25%**, **Function:** **97.07%**.
     - `bookings` module: `97.25%` (`booking-payment-coordinator.ts`: `100%`)
     - `ticketing` module: `95.5%`
     - `shared/events` (domain events & outbox): `96.09%`
@@ -180,7 +190,7 @@ npm run build
   - **Concurrency Acceptance Test:** 100 overlapping 1-ticket `POST /api/bookings` requests against 5 available seats resulted in **5 confirmed bookings**, **95 rejected (409)**, and **`seatsAvailable === 0`**.
   - **Concurrent Cancellation & Idempotency Tests:** 10 concurrent cancellation requests restored inventory **once**; 10 concurrent duplicate `Idempotency-Key` requests produced **1 booking**; 15 concurrent duplicate payment initiations and 10 duplicate refund requests each produced **1** record with zero `500` errors.
 - **Frontend (`vitest run` + `vite build`):**
-  - **9 test files passed, 15 tests passed** (Vitest + React Testing Library + jsdom).
+  - **10 test files passed, 18 tests passed** (Vitest + React Testing Library + jsdom).
 - **Live Docker Load Benchmark (`p50` / `p90` / `p99` after Argon2id, `pg_trgm`, pool tuning, background worker):**
   - `GET /api/events` (`c=25`, `n=200`): **234.17 RPS**, p50 `90.67 ms`, p90 `155.92 ms`, p99 `225.42 ms` (`200/200` `200 OK`)
   - `POST /api/auth/login` (`c=10`, `n=40`): **86.84 RPS**, p50 `97.53 ms`, p90 `137.37 ms`, p99 `171.73 ms` (`40/40` `200 OK`)

@@ -1,5 +1,6 @@
 import {
   Armchair,
+  BarChart3,
   CalendarPlus,
   CalendarRange,
   QrCode,
@@ -13,6 +14,7 @@ import { formatFriendlyDate, getEventCover } from '../lib/event-media';
 import { formatMinorMoney, majorToMinor } from '../lib/money';
 import { invalidateCachePrefix } from '../lib/query-cache';
 import type {
+  AnalyticsSummaryDto,
   CreateEventPayload,
   EventDto,
   EventSeatDto,
@@ -40,6 +42,7 @@ interface AdminPageProps {
     eventId: string,
     payload: { section?: string; rows: string[]; seatsPerRow: number },
   ) => Promise<EventSeatDto[]>;
+  onLoadAnalyticsSummary?: () => Promise<AnalyticsSummaryDto>;
   onVerifyTicket?: (
     qrPayloadToken: string,
   ) => Promise<{ verified: boolean; ticket: TicketDto }>;
@@ -71,6 +74,7 @@ export function AdminPage({
   onDeleteEvent,
   onCreateCategory,
   onGenerateSeats,
+  onLoadAnalyticsSummary,
   onVerifyTicket,
   onReconcilePayments,
   onRunBackgroundJobs,
@@ -105,18 +109,26 @@ export function AdminPage({
   const [tierCapacity, setTierCapacity] = useState('20');
   const [seatRowsCsv, setSeatRowsCsv] = useState('A,B,C');
   const [seatsPerRowInput, setSeatsPerRowInput] = useState('6');
+  const [analytics, setAnalytics] = useState<AnalyticsSummaryDto | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setEvents(await onLoadEvents());
+      const [loadedEvents, summary] = await Promise.all([
+        onLoadEvents(),
+        onLoadAnalyticsSummary
+          ? onLoadAnalyticsSummary().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setEvents(loadedEvents);
+      setAnalytics(summary);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin events');
     } finally {
       setLoading(false);
     }
-  }, [onLoadEvents]);
+  }, [onLoadEvents, onLoadAnalyticsSummary]);
 
   useEffect(() => {
     void load();
@@ -339,6 +351,46 @@ export function AdminPage({
       </div>
 
       <StatusBanner notice={notice} error={error} />
+
+      {analytics && (
+        <section
+          aria-labelledby="insights-heading"
+          className="mb-8 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2
+              id="insights-heading"
+              className="flex items-center gap-2 text-base font-bold text-stone-950"
+            >
+              <BarChart3 className="h-5 w-5 text-[#0E5A47]" />
+              Insights &amp; Conversion
+            </h2>
+            <span className="font-mono text-xs text-stone-500">
+              {analytics.totals.views} views · {analytics.totals.bookingsConfirmed} bookings (
+              {analytics.totals.conversionRatePercent}% conversion)
+            </span>
+          </div>
+
+          {analytics.categoryBreakdown.length > 0 && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {analytics.categoryBreakdown.map((cat) => (
+                <div
+                  key={cat.category}
+                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5"
+                >
+                  <p className="text-xs font-semibold text-stone-700">{cat.category}</p>
+                  <p className="mt-1 font-mono text-base font-bold text-stone-950">
+                    {cat.ticketsSold} tickets sold
+                  </p>
+                  <p className="font-mono text-xs text-[#0E5A47]">
+                    {formatMinorMoney(cat.revenueMinor, 'INR')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section
         aria-labelledby="create-event-heading"

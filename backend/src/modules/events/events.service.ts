@@ -10,6 +10,7 @@ import {
   ValidationError,
 } from '../../shared/errors/app-error';
 import type { DomainEventPublisher } from '../../shared/events/domain-event';
+import type { CurrencyService } from '../../shared/money/currency.service';
 import { Money } from '../../shared/money/money';
 import type { InventoryService } from '../inventory/inventory.service';
 import type { WaitlistPromoterPort } from '../waitlist/waitlist.service';
@@ -24,8 +25,13 @@ import type {
   UpdateEventInput,
 } from './events.schemas';
 
+export type EnrichedEventRecord = EventRecord & {
+  displayPriceMinor?: number;
+  displayCurrencyCode?: string;
+};
+
 export interface PaginatedEvents {
-  items: EventRecord[];
+  items: EnrichedEventRecord[];
   pagination: {
     page: number;
     limit: number;
@@ -42,6 +48,7 @@ export class EventsService {
     private readonly clock: Clock,
     private readonly eventBus: DomainEventPublisher,
     private readonly waitlistPromoter?: WaitlistPromoterPort,
+    private readonly currencyService?: CurrencyService,
   ) {}
 
   async createEvent(
@@ -144,8 +151,24 @@ export class EventsService {
       sortOrder: query.sortOrder,
     });
 
+    const enrichedItems: EnrichedEventRecord[] =
+      query.displayCurrency && this.currencyService
+        ? items.map((item) => {
+            const converted = this.currencyService!.convertMinor(
+              item.priceMinor,
+              item.currencyCode,
+              query.displayCurrency!,
+            );
+            return {
+              ...item,
+              displayPriceMinor: converted.amountMinor,
+              displayCurrencyCode: converted.currencyCode,
+            };
+          })
+        : items;
+
     return {
-      items,
+      items: enrichedItems,
       pagination: {
         page: query.page,
         limit: query.limit,

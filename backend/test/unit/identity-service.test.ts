@@ -37,6 +37,7 @@ class InMemoryUsersService implements Pick<UsersService, 'findByEmail' | 'findBy
       email: input.email,
       passwordHash: input.passwordHash,
       role: input.role ?? 'USER',
+      preferredCurrency: 'INR',
       createdAt: now,
       updatedAt: now,
     };

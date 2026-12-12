@@ -15,6 +15,7 @@ export interface UserDto {
   name: string;
   email: string;
   role: UserRole;
+  preferredCurrency?: string;
   createdAt: string;
 }
 
@@ -28,6 +29,8 @@ export interface EventDto {
   startsAt: string;
   priceMinor: number;
   currencyCode: string;
+  displayPriceMinor?: number;
+  displayCurrencyCode?: string;
   seatsAvailable: number;
   createdByUserId: string;
 }
@@ -125,6 +128,40 @@ export interface SearchEventsParams {
   limit?: number;
   sortBy?: 'startsAt' | 'priceMinor' | 'name' | 'createdAt';
   sortOrder?: 'asc' | 'desc';
+  displayCurrency?: string;
+}
+
+export type ExternalProvider = 'GOOGLE' | 'GITHUB';
+
+export interface RecommendationItemDto {
+  event: EventDto;
+  reason: string;
+}
+
+export interface AnalyticsSummaryDto {
+  totals: {
+    impressions: number;
+    views: number;
+    searches: number;
+    bookingsConfirmed: number;
+    bookingsCancelled: number;
+    conversionRatePercent: number;
+  };
+  categoryBreakdown: Array<{
+    category: string;
+    bookings: number;
+    ticketsSold: number;
+    revenueMinor: number;
+  }>;
+  topEvents: Array<{
+    eventId: string;
+    code: string;
+    name: string;
+    bookings: number;
+    ticketsSold: number;
+    revenueMinor: number;
+    seatsRemaining: number;
+  }>;
 }
 
 export interface CreateEventPayload {
